@@ -1,0 +1,82 @@
+import * as cdk from 'aws-cdk-lib';
+import { Template, Match } from 'aws-cdk-lib/assertions';
+import { describe, it } from 'vitest';
+import { StatefulStack } from '../../infra/stacks/stateful-stack.js';
+
+describe('StatefulStack IaC Unit Tests', () => {
+  const app = new cdk.App();
+  const stack = new StatefulStack(app, 'TestStatefulStack', {
+    config: {
+      stageName: 'dev',
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      pointInTimeRecovery: false,
+      alertFromEmail: 'test@vera.dev',
+      callbackUrls: ['http://localhost:3000/api/auth/callback/cognito'],
+      logoutUrls: ['http://localhost:3000'],
+    },
+  });
+
+  const template = Template.fromStack(stack);
+
+  it('provisions DynamoDB Table with On-Demand billing and TTL', () => {
+    template.hasResourceProperties('AWS::DynamoDB::GlobalTable', {
+      BillingMode: 'PAY_PER_REQUEST',
+      TimeToLiveSpecification: {
+        AttributeName: 'ttl',
+        Enabled: true,
+      },
+    });
+  });
+
+  it('provisions SQS Alert Queue with Dead-Letter Queue (maxReceiveCount = 3)', () => {
+    template.hasResourceProperties('AWS::SQS::Queue', {
+      VisibilityTimeout: 90,
+      RedrivePolicy: Match.objectLike({
+        maxReceiveCount: 3,
+      }),
+    });
+  });
+
+  it('provisions Cognito User Pool with email sign-in alias', () => {
+    template.hasResourceProperties('AWS::Cognito::UserPool', {
+      UsernameAttributes: ['email'],
+      AutoVerifiedAttributes: ['email'],
+    });
+  });
+
+  it('provisions Cognito Hosted UI Domain for OAuth2 / Google Sign-In', () => {
+    template.hasResourceProperties('AWS::Cognito::UserPoolDomain', {
+      Domain: Match.stringLikeRegexp('vera-auth-dev-.*'),
+    });
+  });
+
+  it('provisions User Pool Client with OAuth authorization code grant', () => {
+    template.hasResourceProperties('AWS::Cognito::UserPoolClient', {
+      AllowedOAuthFlows: ['code'],
+      AllowedOAuthScopes: Match.arrayWith(['openid', 'email', 'profile']),
+      CallbackURLs: Match.arrayWith(['http://localhost:3000/api/auth/callback/cognito']),
+    });
+  });
+
+  it('provisions Google Identity Provider when credentials provided', () => {
+    const googleApp = new cdk.App();
+    const googleStack = new StatefulStack(googleApp, 'TestGoogleStatefulStack', {
+      config: {
+        stageName: 'dev',
+        removalPolicy: cdk.RemovalPolicy.DESTROY,
+        pointInTimeRecovery: false,
+        alertFromEmail: 'test@vera.dev',
+        googleClientId: 'mock-google-client-id.apps.googleusercontent.com',
+        googleClientSecret: 'mock-google-secret',
+        callbackUrls: ['http://localhost:3000/api/auth/callback/cognito'],
+        logoutUrls: ['http://localhost:3000'],
+      },
+    });
+
+    const googleTemplate = Template.fromStack(googleStack);
+    googleTemplate.hasResourceProperties('AWS::Cognito::UserPoolIdentityProvider', {
+      ProviderName: 'Google',
+      ProviderType: 'Google',
+    });
+  });
+});

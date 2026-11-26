@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: Lint, Test & CDK Synth
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js 22.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck shared package
+        run: pnpm --filter @vera/shared typecheck
+
+      - name: Build shared package
+        run: pnpm --filter @vera/shared build
+
+      - name: Typecheck API package
+        run: pnpm --filter @vera/api typecheck
+
+      - name: Run Unit & Integration Tests
+        run: pnpm test
+
+      - name: Run CDK Synth (dev stage)
+        run: pnpm --filter @vera/api cdk synth -c stage=dev
+
+      - name: Run CDK Synth (prod stage)
+        run: pnpm --filter @vera/api cdk synth -c stage=prod

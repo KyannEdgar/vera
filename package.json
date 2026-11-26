@@ -1,0 +1,16 @@
+{
+  "name": "vera-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Vera - Multi-tenant serverless website & uptime monitor SaaS",
+  "scripts": {
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "pnpm -r run test",
+    "synth": "pnpm --filter @vera/api cdk synth",
+    "diff": "pnpm --filter @vera/api cdk diff"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}
