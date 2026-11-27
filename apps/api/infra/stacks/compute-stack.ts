@@ -101,13 +101,20 @@ export class ComputeStack extends cdk.Stack {
       })
     );
 
-    // Grant SES sending permissions
+    // Grant least-privilege SES sending permissions scoped to the configured sender address
+    const bareFromEmail =
+      config.alertFromEmail.match(/<([^>]+)>/)?.[1]?.trim() || config.alertFromEmail.trim();
     this.alertConsumer.addToRolePolicy(
       new iam.PolicyStatement({
         sid: 'AllowTransactionalSesEmail',
         effect: iam.Effect.ALLOW,
-        actions: ['ses:SendEmail', 'ses:SendRawEmail'],
-        resources: ['*'], // Scoped to verified SES identities in account
+        actions: ['ses:SendEmail'],
+        resources: ['*'], // Required in SES Sandbox so recipient identities remain permitted
+        conditions: {
+          StringEquals: {
+            'ses:FromAddress': bareFromEmail,
+          },
+        },
       })
     );
 

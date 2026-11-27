@@ -27,7 +27,13 @@ function loadLocalEnv(): Record<string, string> {
       const eqIdx = trimmed.indexOf('=');
       if (eqIdx <= 0) continue;
       const key = trimmed.slice(0, eqIdx).trim();
-      const val = trimmed.slice(eqIdx + 1).trim();
+      let val = trimmed.slice(eqIdx + 1).trim();
+      if (
+        val.length >= 2 &&
+        ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'")))
+      ) {
+        val = val.slice(1, -1);
+      }
       if (key) result[key] = val;
     }
   } catch {
@@ -56,7 +62,8 @@ export const getStageConfig = (app: cdk.App): StageConfig => {
       stageName: 'prod',
       removalPolicy: cdk.RemovalPolicy.RETAIN,
       pointInTimeRecovery: true,
-      alertFromEmail: process.env.ALERT_FROM_EMAIL || envFile.ALERT_FROM_EMAIL || 'alerts@vera.dev',
+      alertFromEmail:
+        process.env.ALERT_FROM_EMAIL || envFile.ALERT_FROM_EMAIL || 'alerts@vera.kianabustan.com',
       sendRealEmails: true,
       dashboardUrl: process.env.DASHBOARD_URL || envFile.DASHBOARD_URL || 'https://vera.dev',
       googleClientId,
@@ -73,7 +80,8 @@ export const getStageConfig = (app: cdk.App): StageConfig => {
     stageName: 'dev',
     removalPolicy: cdk.RemovalPolicy.DESTROY,
     pointInTimeRecovery: false,
-    alertFromEmail: process.env.ALERT_FROM_EMAIL || envFile.ALERT_FROM_EMAIL || 'alerts@vera.dev',
+    alertFromEmail:
+      process.env.ALERT_FROM_EMAIL || envFile.ALERT_FROM_EMAIL || 'alerts@vera.kianabustan.com',
     sendRealEmails,
     dashboardUrl: process.env.DASHBOARD_URL || envFile.DASHBOARD_URL || 'http://localhost:3000',
     googleClientId,

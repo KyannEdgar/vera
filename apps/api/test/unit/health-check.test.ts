@@ -172,6 +172,7 @@ describe('health-check consecutive failure threshold & alert recipients', () => 
     expect(sesMock.commandCalls(SendEmailCommand).length).toBe(1);
 
     const sesInput = sesMock.commandCalls(SendEmailCommand)[0].args[0].input;
+    expect(sesInput.Source).toBe('Vera <alerts@vera.dev>');
     expect(sesInput.Destination?.ToAddresses).toEqual(['oncall@acme.dev', 'sre@acme.dev']);
     expect(sesInput.Message?.Body?.Text?.Data).toContain('https://vera.app/dashboard?monitorId=mon-threshold');
     expect(sesInput.Message?.Body?.Text?.Data).toContain('3 consecutive failed check(s)');
