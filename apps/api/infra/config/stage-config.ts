@@ -71,8 +71,14 @@ export const getStageConfig = (app: cdk.App): StageConfig => {
       callbackUrls: [
         'https://vera.dev/auth/callback',
         'https://vera.dev/api/auth/callback/cognito',
+        'https://vera-mu-one.vercel.app/auth/callback',
       ],
-      logoutUrls: ['https://vera.dev', 'https://vera.dev/'],
+      logoutUrls: [
+        'https://vera.dev',
+        'https://vera.dev/',
+        'https://vera-mu-one.vercel.app',
+        'https://vera-mu-one.vercel.app/',
+      ],
     };
   }
 
@@ -89,7 +95,15 @@ export const getStageConfig = (app: cdk.App): StageConfig => {
     callbackUrls: [
       'http://localhost:3000/auth/callback',
       'http://localhost:3000/api/auth/callback/cognito',
+      'https://vera-mu-one.vercel.app/auth/callback',
+      'https://vera-git-feat-vera-email-domain-and-ui-updates-keva1.vercel.app/auth/callback',
     ],
-    logoutUrls: ['http://localhost:3000', 'http://localhost:3000/'],
+    logoutUrls: [
+      'http://localhost:3000',
+      'http://localhost:3000/',
+      'https://vera-mu-one.vercel.app',
+      'https://vera-mu-one.vercel.app/',
+      'https://vera-git-feat-vera-email-domain-and-ui-updates-keva1.vercel.app',
+    ],
   };
 };
