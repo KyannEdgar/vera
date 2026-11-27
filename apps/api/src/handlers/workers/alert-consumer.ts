@@ -57,9 +57,15 @@ async function persistAlertDeliveryLog(
   }
 }
 
+function formatSenderSource(rawFromEmail?: string): string {
+  const trimmed = (rawFromEmail || '').trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+  const effective = trimmed || 'alerts@vera.kianabustan.com';
+  return effective.includes('<') ? effective : `Vera <${effective}>`;
+}
+
 export const handler = async (event: SQSEvent): Promise<SQSBatchResponse> => {
   const batchItemFailures: SQSBatchItemFailure[] = [];
-  const fromEmail = process.env.ALERT_FROM_EMAIL || 'alerts@vera.dev';
+  const sourceEmail = formatSenderSource(process.env.ALERT_FROM_EMAIL);
   const dashboardUrl = (process.env.DASHBOARD_URL || 'http://localhost:3000').replace(/\/$/, '');
   const tableName = process.env.TABLE_NAME || '';
 
@@ -140,7 +146,7 @@ export const handler = async (event: SQSEvent): Promise<SQSBatchResponse> => {
       if (sendReal) {
         await sesClient.send(
           new SendEmailCommand({
-            Source: fromEmail,
+            Source: sourceEmail,
             Destination: {
               ToAddresses: toAddresses,
             },

@@ -72,4 +72,22 @@ describe('ComputeStack IaC Unit Tests', () => {
       MetricName: 'ApproximateNumberOfMessagesVisible',
     });
   });
+
+  it('scopes AlertConsumer SES policy to ses:SendEmail from configured sender', () => {
+    template.hasResourceProperties('AWS::IAM::Policy', {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Action: 'ses:SendEmail',
+            Effect: 'Allow',
+            Condition: {
+              StringEquals: {
+                'ses:FromAddress': 'test@vera.dev',
+              },
+            },
+          }),
+        ]),
+      },
+    });
+  });
 });

@@ -42,7 +42,7 @@ jobs:
         run: pnpm test
 
       - name: Run CDK Synth (dev stage)
-        run: pnpm --filter @vera/api cdk synth -c stage=dev
+        run: pnpm --filter @vera/api exec cdk synth -c stage=dev
 
       - name: Run CDK Synth (prod stage)
-        run: pnpm --filter @vera/api cdk synth -c stage=prod
+        run: pnpm --filter @vera/api exec cdk synth -c stage=prod

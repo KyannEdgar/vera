@@ -39,4 +39,4 @@ jobs:
         run: pnpm --filter @vera/shared build
 
       - name: CDK Diff (dev stage)
-        run: pnpm --filter @vera/api cdk diff -c stage=dev || true
+        run: pnpm --filter @vera/api exec cdk diff -c stage=dev || true
