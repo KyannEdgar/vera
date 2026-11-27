@@ -11,23 +11,28 @@ import {
 } from '@hugeicons/core-free-icons';
 import { useDashboard } from '@/components/dashboard/dashboard-context';
 import { SesVerificationBanner } from '@/components/dashboard/ses-verification-banner';
+import { FilterPillGroup, FilterSelect } from '@/components/dashboard/filter-controls';
 import {
   CustomizableBentoGrid,
   type DashboardBentoTool,
 } from '@/components/dashboard/customizable-bento-grid';
 
 type FilterMode = 'ALL' | 'OPEN' | 'RESOLVED';
+type AlertStateFilter = 'ALL' | 'DELIVERED' | 'FAILED' | 'SIMULATED';
 
 export default function IncidentsPage() {
   const {
     incidents,
     rootCauseBreakdown,
     alerts,
+    monitors,
     updateIncidentStatus,
     hiddenTools,
     surfaceMode,
   } = useDashboard();
   const [filter, setFilter] = useState<FilterMode>('ALL');
+  const [alertStateFilter, setAlertStateFilter] = useState<AlertStateFilter>('ALL');
+  const [alertMonitorFilter, setAlertMonitorFilter] = useState<string>('ALL');
   const listRef = useRef<HTMLDivElement>(null);
   const firstMountRef = useRef(true);
 
@@ -36,6 +41,51 @@ export default function IncidentsPage() {
     if (filter === 'RESOLVED') return incidents.filter((i) => i.status === 'RESOLVED');
     return incidents;
   }, [incidents, filter]);
+
+  const activeMonitorIds = useMemo(() => new Set(monitors.map((m) => m.id)), [monitors]);
+
+  const activeAlerts = useMemo(
+    () => alerts.filter((log) => activeMonitorIds.has(log.monitorId)),
+    [alerts, activeMonitorIds]
+  );
+
+  useEffect(() => {
+    if (alertMonitorFilter !== 'ALL' && !activeMonitorIds.has(alertMonitorFilter)) {
+      setAlertMonitorFilter('ALL');
+    }
+  }, [alertMonitorFilter, activeMonitorIds]);
+
+  const alertMonitorOptions = useMemo(() => {
+    return [
+      { value: 'ALL', label: `All Monitors` },
+      ...monitors.map((m) => ({
+        value: m.id,
+        label: m.name,
+      })),
+    ];
+  }, [monitors, activeAlerts.length]);
+
+  const alertStateCounts = useMemo(() => {
+    const counts = { ALL: activeAlerts.length, DELIVERED: 0, FAILED: 0, SIMULATED: 0 };
+    for (const log of activeAlerts) {
+      if (log.state === 'FAILED') counts.FAILED += 1;
+      else if (log.state === 'SIMULATED') counts.SIMULATED += 1;
+      else counts.DELIVERED += 1;
+    }
+    return counts;
+  }, [activeAlerts]);
+
+  const filteredAlerts = useMemo(() => {
+    return activeAlerts.filter((log) => {
+      if (alertMonitorFilter !== 'ALL' && log.monitorId !== alertMonitorFilter) return false;
+      if (alertStateFilter === 'FAILED') return log.state === 'FAILED';
+      if (alertStateFilter === 'SIMULATED') return log.state === 'SIMULATED';
+      if (alertStateFilter === 'DELIVERED') {
+        return log.state !== 'FAILED' && log.state !== 'SIMULATED';
+      }
+      return true;
+    });
+  }, [activeAlerts, alertMonitorFilter, alertStateFilter]);
 
   useEffect(() => {
     const el = listRef.current;
@@ -206,13 +256,40 @@ export default function IncidentsPage() {
           <div className="space-y-3">
             <SesVerificationBanner />
 
-            {alerts.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <FilterPillGroup<AlertStateFilter>
+                ariaLabel="Filter alert delivery state"
+                surfaceMode={surfaceMode}
+                value={alertStateFilter}
+                onChange={setAlertStateFilter}
+                options={[
+                  { value: 'ALL', label: 'ALL', count: alertStateCounts.ALL },
+                  { value: 'DELIVERED', label: 'DELIVERED', count: alertStateCounts.DELIVERED },
+                  { value: 'FAILED', label: 'FAILED', count: alertStateCounts.FAILED },
+                  { value: 'SIMULATED', label: 'SIMULATED', count: alertStateCounts.SIMULATED },
+                ]}
+              />
+
+              <FilterSelect
+                ariaLabel="Filter alert delivery logs by monitor"
+                surfaceMode={surfaceMode}
+                value={alertMonitorFilter}
+                onChange={setAlertMonitorFilter}
+                options={alertMonitorOptions}
+              />
+            </div>
+
+            {filteredAlerts.length === 0 ? (
               <div className="h-[160px] rounded-xl bg-black/35 border border-dashed border-white/15 flex flex-col items-center justify-center gap-1.5 text-center px-4">
                 <p className="font-satoshi text-sm font-bold text-zinc-200">
-                  No alert deliveries recorded yet
+                  {activeAlerts.length === 0
+                    ? 'No alert deliveries recorded yet'
+                    : 'No alert logs match active filters'}
                 </p>
                 <p className="font-satoshi text-xs font-medium text-zinc-400">
-                  SQS outage and recovery notifications appear here once dispatched.
+                  {activeAlerts.length === 0
+                    ? 'SQS outage and recovery notifications appear here once dispatched.'
+                    : 'Switch Delivery State or Monitor filters back to ALL.'}
                 </p>
               </div>
             ) : (
@@ -229,7 +306,7 @@ export default function IncidentsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.06]">
-                    {alerts.map((log) => (
+                    {filteredAlerts.map((log) => (
                       <tr key={log.alertId} className="hover:bg-white/[0.03] transition-colors">
                         <td className="py-2.5 px-3.5 text-zinc-200 whitespace-nowrap align-top">
                           {log.timestamp.replace('T', ' ').slice(0, 19)} UTC
@@ -287,7 +364,20 @@ export default function IncidentsPage() {
         ),
       },
     ];
-  }, [filteredIncidents, incidents.length, rootCauseBreakdown, alerts, updateIncidentStatus, hiddenTools]);
+  }, [
+    filteredIncidents,
+    incidents.length,
+    rootCauseBreakdown,
+    activeAlerts.length,
+    filteredAlerts,
+    alertStateFilter,
+    alertStateCounts,
+    alertMonitorFilter,
+    alertMonitorOptions,
+    surfaceMode,
+    updateIncidentStatus,
+    hiddenTools,
+  ]);
 
   return (
     <div className="space-y-4">

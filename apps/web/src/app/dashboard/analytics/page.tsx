@@ -1,10 +1,13 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   Activity01Icon,
+  AlertDiamondIcon,
   Analytics01Icon,
+  CheckmarkCircle02Icon,
+  Clock01Icon,
   Globe02Icon,
 } from '@hugeicons/core-free-icons';
 import { useDashboard } from '@/components/dashboard/dashboard-context';
@@ -13,29 +16,209 @@ import {
   type DashboardBentoTool,
 } from '@/components/dashboard/customizable-bento-grid';
 import { LatencyRangeControls } from '@/components/dashboard/latency-chart-tool';
+import { FilterPillGroup, FilterSelect } from '@/components/dashboard/filter-controls';
 import { computeAnalyticsFromRealData } from '@/components/dashboard/telemetry-data';
 
+type HealthStatusFilter = 'ALL' | 'UP' | 'DEGRADED' | 'DOWN';
+type EndpointViewMode = 'slowest' | 'failing';
+
 export default function AnalyticsPage() {
-  const { monitors, allChecksByMonitorId, timeRange, selectMonitorById, hiddenTools } =
-    useDashboard();
+  const {
+    monitors,
+    allChecksByMonitorId,
+    incidents,
+    timeRange,
+    selectMonitorById,
+    hiddenTools,
+    surfaceMode,
+  } = useDashboard();
+
+  const [monitorFilter, setMonitorFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<HealthStatusFilter>('ALL');
+  const [endpointViewMode, setEndpointViewMode] = useState<EndpointViewMode>('slowest');
+
+  const filteredMonitors = useMemo(() => {
+    return monitors.filter((m) => {
+      if (monitorFilter !== 'ALL' && m.id !== monitorFilter) return false;
+      if (statusFilter !== 'ALL' && m.status !== statusFilter) return false;
+      return true;
+    });
+  }, [monitors, monitorFilter, statusFilter]);
+
+  const filteredMonitorIds = useMemo(
+    () => new Set(filteredMonitors.map((m) => m.id)),
+    [filteredMonitors]
+  );
+
+  const filteredIncidents = useMemo(
+    () => incidents.filter((inc) => filteredMonitorIds.has(inc.monitorId)),
+    [incidents, filteredMonitorIds]
+  );
 
   const analytics = useMemo(
-    () => computeAnalyticsFromRealData(monitors, allChecksByMonitorId, timeRange),
-    [monitors, allChecksByMonitorId, timeRange]
+    () => computeAnalyticsFromRealData(filteredMonitors, allChecksByMonitorId, timeRange),
+    [filteredMonitors, allChecksByMonitorId, timeRange]
+  );
+
+  const incidentSummary = useMemo(() => {
+    const active = filteredIncidents.filter((i) => i.status !== 'RESOLVED').length;
+    const resolved = filteredIncidents.filter((i) => i.status === 'RESOLVED');
+    let totalDurationMs = 0;
+    let durationCount = 0;
+    for (const inc of resolved) {
+      if (inc.endedAtUtc) {
+        const start = Date.parse(inc.startedAtUtc);
+        const end = Date.parse(inc.endedAtUtc);
+        if (!Number.isNaN(start) && !Number.isNaN(end) && end >= start) {
+          totalDurationMs += end - start;
+          durationCount += 1;
+        }
+      }
+    }
+    const mttrMins =
+      durationCount > 0 ? Math.max(1, Math.round(totalDurationMs / durationCount / 60_000)) : null;
+
+    return {
+      active,
+      resolved: resolved.length,
+      mttrMins,
+    };
+  }, [filteredIncidents]);
+
+  const monitorOptions = useMemo(
+    () => [
+      { value: 'ALL', label: `All Monitors (${monitors.length})` },
+      ...monitors.map((m) => ({ value: m.id, label: m.name })),
+    ],
+    [monitors]
   );
 
   const tools: DashboardBentoTool[] = useMemo(() => {
     const distHidden = Boolean(hiddenTools['status-code-distribution']);
     const compHidden = Boolean(hiddenTools['multi-monitor-latency']);
+    const phaseHidden = Boolean(hiddenTools['phase-latency-bottleneck']);
+    const slowestHidden = Boolean(hiddenTools['slowest-error-endpoints']);
+
+    const { slaOverview, phaseBreakdown, endpointRiskRows } = analytics;
+    const phaseRows = [
+      { label: 'DNS Lookup', ms: phaseBreakdown.avgDnsMs, color: 'bg-cyan-400', text: 'text-cyan-300' },
+      { label: 'TCP Connect', ms: phaseBreakdown.avgTcpMs, color: 'bg-blue-400', text: 'text-blue-300' },
+      { label: 'TLS Handshake', ms: phaseBreakdown.avgTlsMs, color: 'bg-purple-400', text: 'text-purple-300' },
+      { label: 'TTFB', ms: phaseBreakdown.avgTtfbMs, color: 'bg-emerald-400', text: 'text-emerald-300' },
+    ];
+    const phaseSumMs = Math.max(1, phaseBreakdown.avgTotalMs ?? 1);
+
+    const failingEndpoints = endpointRiskRows.filter(
+      (row) => row.failedCount > 0 || row.errorRatePct > 0 || row.status === 'DOWN'
+    );
+    const slowestEndpoints = [...endpointRiskRows].sort(
+      (a, b) => (b.p95Ms ?? b.p50Ms ?? -1) - (a.p95Ms ?? a.p50Ms ?? -1)
+    );
+    const displayedEndpoints =
+      endpointViewMode === 'failing' ? failingEndpoints : slowestEndpoints;
+
+    const failedSublabel =
+      slaOverview.totalProbes === 0
+        ? `No checks in ${timeRange}`
+        : slaOverview.failedProbes === 0
+          ? `No outages in ${timeRange}`
+          : `${((slaOverview.failedProbes / slaOverview.totalProbes) * 100).toFixed(1)}% failed in ${timeRange}`;
+
+    const recoveryHeadline =
+      incidentSummary.mttrMins !== null
+        ? `${incidentSummary.mttrMins}m`
+        : incidentSummary.active > 0
+          ? `${incidentSummary.active} Active`
+          : 'No Outages';
+    const recoverySublabel =
+      incidentSummary.resolved > 0
+        ? `${incidentSummary.resolved} resolved incident${incidentSummary.resolved === 1 ? '' : 's'}`
+        : incidentSummary.active > 0
+          ? 'Ongoing incident recovery'
+          : 'All services running smoothly';
 
     return [
+      {
+        id: 'sla-reliability-overview',
+        title: `Uptime & Reliability (${timeRange})`,
+        icon: <HugeiconsIcon icon={CheckmarkCircle02Icon} size={15} strokeWidth={2} />,
+        spanClassName: 'col-span-12',
+        renderBody: () => (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 font-satoshi tabular-nums">
+            <div className="rounded-xl bg-black/35 border border-white/10 p-3.5 space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                Uptime
+              </div>
+              <div
+                className={`text-2xl font-extrabold ${
+                  slaOverview.uptimePct === null
+                    ? 'text-zinc-400'
+                    : slaOverview.uptimePct >= 99.5
+                      ? 'text-emerald-300'
+                      : slaOverview.uptimePct >= 95
+                        ? 'text-amber-300'
+                        : 'text-rose-300'
+                }`}
+              >
+                {slaOverview.uptimePct !== null ? `${slaOverview.uptimePct.toFixed(1)}%` : '—'}
+              </div>
+              <div className="text-xs text-zinc-400">
+                {slaOverview.totalProbes > 0
+                  ? `${slaOverview.successfulProbes.toLocaleString()} of ${slaOverview.totalProbes.toLocaleString()} checks passed`
+                  : `No checks in ${timeRange}`}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-black/35 border border-white/10 p-3.5 space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                Average Speed
+              </div>
+              <div className="text-2xl font-extrabold text-cyan-300">
+                {slaOverview.avgLatencyMs !== null ? `${slaOverview.avgLatencyMs}ms` : '—'}
+              </div>
+              <div className="text-xs text-zinc-400">
+                {slaOverview.degradedProbes > 0
+                  ? `${slaOverview.degradedProbes} slower than target`
+                  : 'Typical response time'}
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-black/35 border border-white/10 p-3.5 space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                Failed Checks
+              </div>
+              <div
+                className={`text-2xl font-extrabold ${
+                  slaOverview.failedProbes > 0 ? 'text-rose-300' : 'text-emerald-300'
+                }`}
+              >
+                {slaOverview.failedProbes.toLocaleString()}
+              </div>
+              <div className="text-xs text-zinc-400">{failedSublabel}</div>
+            </div>
+
+            <div className="rounded-xl bg-black/35 border border-white/10 p-3.5 space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                Avg Recovery Time
+              </div>
+              <div
+                className={`text-2xl font-extrabold ${
+                  incidentSummary.active > 0 ? 'text-rose-300' : 'text-white'
+                }`}
+              >
+                {recoveryHeadline}
+              </div>
+              <div className="text-xs text-zinc-400">{recoverySublabel}</div>
+            </div>
+          </div>
+        ),
+      },
       {
         id: 'multi-monitor-latency',
         title: `Multi-Monitor Latency Comparison (${timeRange})`,
         icon: <HugeiconsIcon icon={Analytics01Icon} size={15} strokeWidth={2} />,
         spanClassName: distHidden ? 'col-span-12' : 'col-span-12 lg:col-span-7',
-        headerActions: <LatencyRangeControls />,
-        renderBody: (isMaximized) =>
+        renderBody: (isMaximized?: boolean) =>
           analytics.comparisonRows.length === 0 ? (
             <div
               className={`${
@@ -43,10 +226,10 @@ export default function AnalyticsPage() {
               } rounded-xl bg-black/35 border border-dashed border-white/15 flex flex-col items-center justify-center gap-1.5 text-center px-4`}
             >
               <p className="font-satoshi text-sm font-bold text-zinc-200">
-                No monitor comparison samples yet
+                No monitors match the current filter
               </p>
               <p className="font-satoshi text-xs font-medium text-zinc-400">
-                Create a probe and run a check to populate cross-service percentiles.
+                Adjust monitor or status filters to inspect cross-service speed.
               </p>
             </div>
           ) : (
@@ -187,15 +370,198 @@ export default function AnalyticsPage() {
           ),
       },
       {
+        id: 'phase-latency-bottleneck',
+        title: `Phase Latency Bottleneck Breakdown (${timeRange})`,
+        icon: <HugeiconsIcon icon={Clock01Icon} size={15} strokeWidth={2} />,
+        spanClassName: slowestHidden ? 'col-span-12' : 'col-span-12 lg:col-span-6',
+        renderBody: () =>
+          phaseBreakdown.sampleCount === 0 ? (
+            <div className="h-[180px] rounded-xl bg-black/35 border border-dashed border-white/15 flex flex-col items-center justify-center gap-1.5 text-center px-4">
+              <p className="font-satoshi text-sm font-bold text-zinc-200">
+                No handshake phase timings in {timeRange}
+              </p>
+              <p className="font-satoshi text-xs font-medium text-zinc-400">
+                DNS, TCP, TLS, and TTFB averages appear after probes finish.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3.5 font-satoshi text-xs font-semibold tabular-nums">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-zinc-300">
+                  Across {phaseBreakdown.sampleCount.toLocaleString()} timed checks
+                </span>
+                {phaseBreakdown.dominantPhase && (
+                  <span className="px-2 py-0.5 rounded border border-purple-400/40 bg-purple-500/15 text-purple-200 font-bold">
+                    Slowest phase: {phaseBreakdown.dominantPhase}
+                  </span>
+                )}
+              </div>
+
+              <div className="w-full h-3.5 rounded-full bg-white/[0.06] overflow-hidden flex gap-0.5 p-0.5">
+                {phaseRows.map((phase) =>
+                  phase.ms !== null && phase.ms > 0 ? (
+                    <div
+                      key={phase.label}
+                      title={`${phase.label}: ${phase.ms}ms`}
+                      className={`h-full rounded-full ${phase.color}`}
+                      style={{ width: `${Math.max(4, Math.round((phase.ms / phaseSumMs) * 100))}%` }}
+                    />
+                  ) : null
+                )}
+              </div>
+
+              <div className="space-y-2">
+                {phaseRows.map((phase) => {
+                  const pct = phase.ms !== null ? Math.round((phase.ms / phaseSumMs) * 100) : 0;
+                  return (
+                    <div
+                      key={phase.label}
+                      className="flex items-center justify-between px-3 py-2 rounded-xl bg-black/35 border border-white/10"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span className={`h-2 w-2 rounded-full ${phase.color}`} />
+                        <span className="text-zinc-200">{phase.label}</span>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="text-zinc-400">{phase.ms !== null ? `${pct}%` : '—'}</span>
+                        <span className={`font-bold ${phase.text}`}>
+                          {phase.ms !== null ? `${phase.ms}ms` : '—'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ),
+      },
+      {
+        id: 'slowest-error-endpoints',
+        title: `Endpoint Speed & Health (${timeRange})`,
+        icon: <HugeiconsIcon icon={AlertDiamondIcon} size={15} strokeWidth={2} />,
+        spanClassName: phaseHidden ? 'col-span-12' : 'col-span-12 lg:col-span-6',
+        headerActions: (
+          <FilterPillGroup<EndpointViewMode>
+            ariaLabel="Toggle slowest or failing endpoints"
+            surfaceMode={surfaceMode}
+            value={endpointViewMode}
+            onChange={setEndpointViewMode}
+            options={[
+              { value: 'slowest', label: 'Slowest', count: slowestEndpoints.length },
+              { value: 'failing', label: 'Failing', count: failingEndpoints.length },
+            ]}
+          />
+        ),
+        renderBody: () => {
+          if (endpointRiskRows.length === 0) {
+            return (
+              <div className="h-[180px] rounded-xl bg-black/35 border border-dashed border-white/15 flex flex-col items-center justify-center gap-1.5 text-center px-4">
+                <p className="font-satoshi text-sm font-bold text-zinc-200">
+                  No endpoints match active filters
+                </p>
+                <p className="font-satoshi text-xs font-medium text-zinc-400">
+                  Reset Monitor or Status filters in the toolbar to compare endpoints.
+                </p>
+              </div>
+            );
+          }
+
+          if (endpointViewMode === 'failing' && displayedEndpoints.length === 0) {
+            return (
+              <div className="h-[180px] rounded-xl bg-emerald-500/[0.06] border border-emerald-500/30 flex flex-col items-center justify-center gap-1.5 text-center px-4">
+                <p className="font-satoshi text-sm font-bold text-emerald-300">
+                  All endpoints healthy — 0 errors
+                </p>
+                <p className="font-satoshi text-xs font-medium text-zinc-300">
+                  Zero failed checks across {endpointRiskRows.length} monitored service
+                  {endpointRiskRows.length === 1 ? '' : 's'} in {timeRange}.
+                </p>
+              </div>
+            );
+          }
+
+          return (
+            <div className="overflow-x-auto rounded-xl border border-white/10 bg-black/35">
+              <table className="w-full text-left border-collapse font-mono text-xs tabular-nums">
+                <thead>
+                  <tr className="border-b border-white/10 bg-white/[0.04] font-satoshi text-zinc-200 text-[11px] font-bold uppercase tracking-wider">
+                    <th className="py-2 px-3">Endpoint</th>
+                    <th className="py-2 px-3">Health</th>
+                    <th className="py-2 px-3">Checks</th>
+                    <th className="py-2 px-3">Errors</th>
+                    <th className="py-2 px-3">Median</th>
+                    <th className="py-2 px-3">Slowest 5%</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {displayedEndpoints.map((row) => {
+                    const hasErrors = row.failedCount > 0 || row.errorRatePct > 0 || row.status === 'DOWN';
+                    const isSlow = !hasErrors && row.status === 'DEGRADED';
+                    const badgeLabel = hasErrors
+                      ? 'Issues'
+                      : isSlow
+                        ? 'Slow'
+                        : row.status === 'PENDING'
+                          ? 'Pending'
+                          : 'Healthy';
+                    const badgeClass = hasErrors
+                      ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+                      : isSlow
+                        ? 'bg-amber-500/20 border-amber-400/40 text-amber-300'
+                        : row.status === 'PENDING'
+                          ? 'bg-zinc-500/20 border-zinc-400/40 text-zinc-300'
+                          : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300';
+
+                    return (
+                      <tr
+                        key={row.id}
+                        onClick={() => selectMonitorById(row.id)}
+                        className="hover:bg-white/[0.04] transition-colors cursor-pointer"
+                      >
+                        <td className="py-2 px-3 max-w-[190px]">
+                          <div className="font-satoshi font-bold text-white truncate">{row.name}</div>
+                          <div className="text-[11px] text-zinc-400 truncate">{row.url}</div>
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${badgeClass}`}>
+                            {badgeLabel}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-zinc-200 whitespace-nowrap">{row.probeCount}</td>
+                        <td className="py-2 px-3 whitespace-nowrap">
+                          <span
+                            className={`font-bold ${
+                              hasErrors ? 'text-rose-300' : 'text-emerald-300'
+                            }`}
+                          >
+                            {row.errorRatePct === 0 ? '0%' : `${row.errorRatePct.toFixed(1)}%`}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-cyan-300 whitespace-nowrap">
+                          {row.p50Ms !== null ? `${row.p50Ms}ms` : '—'}
+                        </td>
+                        <td className="py-2 px-3 text-purple-300 font-bold whitespace-nowrap">
+                          {row.p95Ms !== null ? `${row.p95Ms}ms` : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          );
+        },
+      },
+      {
         id: 'regional-edge-health',
-        title: 'Regional Worker Telemetry (ap-southeast-1)',
+        title: 'Regional Telemetry (ap-southeast-1)',
         icon: <HugeiconsIcon icon={Globe02Icon} size={15} strokeWidth={2} />,
         spanClassName: 'col-span-12',
         renderBody: () =>
           !analytics.workerTelemetry ? (
             <div className="h-[150px] rounded-xl bg-black/35 border border-dashed border-white/15 flex flex-col items-center justify-center gap-1.5 text-center px-4">
               <p className="font-satoshi text-sm font-bold text-zinc-200">
-                No worker phase metrics in {timeRange}
+                No regional phase metrics in {timeRange}
               </p>
               <p className="font-satoshi text-xs font-medium text-zinc-400">
                 Measured DNS, TLS handshake, and TTFB timings populate after probes run.
@@ -206,7 +572,7 @@ export default function AnalyticsPage() {
               <table className="w-full text-left border-collapse font-mono text-xs tabular-nums">
                 <thead>
                   <tr className="border-b border-white/10 bg-white/[0.04] font-satoshi text-zinc-200 text-xs font-bold uppercase tracking-wider">
-                    <th className="py-2.5 px-3.5">Region Worker</th>
+                    <th className="py-2.5 px-3.5">Region</th>
                     <th className="py-2.5 px-3.5">State</th>
                     <th className="py-2.5 px-3.5">Monitors</th>
                     <th className="py-2.5 px-3.5">Probes ({timeRange})</th>
@@ -269,7 +635,15 @@ export default function AnalyticsPage() {
           ),
       },
     ];
-  }, [analytics, timeRange, selectMonitorById, hiddenTools]);
+  }, [
+    analytics,
+    incidentSummary,
+    timeRange,
+    selectMonitorById,
+    hiddenTools,
+    endpointViewMode,
+    surfaceMode,
+  ]);
 
   return (
     <div className="space-y-4">
@@ -279,7 +653,34 @@ export default function AnalyticsPage() {
         </h1>
       </div>
 
-      <CustomizableBentoGrid section="analytics" tools={tools} />
+      <CustomizableBentoGrid
+        section="analytics"
+        tools={tools}
+        toolbarLeft={
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterSelect
+              ariaLabel="Filter analytics by monitor"
+              value={monitorFilter}
+              onChange={setMonitorFilter}
+              options={monitorOptions}
+              surfaceMode={surfaceMode}
+            />
+            <FilterPillGroup<HealthStatusFilter>
+              ariaLabel="Filter analytics by health status"
+              surfaceMode={surfaceMode}
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: 'ALL', label: 'ALL' },
+                { value: 'UP', label: 'UP' },
+                { value: 'DEGRADED', label: 'DEGRADED' },
+                { value: 'DOWN', label: 'DOWN' },
+              ]}
+            />
+            <LatencyRangeControls />
+          </div>
+        }
+      />
     </div>
   );
 }

@@ -9,9 +9,11 @@ import { motion } from 'motion/react';
 import { ArrowRight } from 'lucide-react';
 import { scrollToSection } from '@/lib/scroll';
 import { getAuthToken, startGoogleSignIn } from '@/lib/auth';
+import { useIsTouchOrMobile } from '@/lib/use-is-touch-or-mobile';
 
 export function HeroSection() {
   const router = useRouter();
+  const isTouchOrMobile = useIsTouchOrMobile();
 
   const handleDashboardClick = () => {
     if (getAuthToken()) {
@@ -21,54 +23,8 @@ export function HeroSection() {
     void startGoogleSignIn();
   };
 
-  return (
-    <section className="relative min-h-screen w-full flex items-center overflow-hidden isolate bg-[#090714]">
-      {/* Official React Bits Grainient Background with Iridescent Palette */}
-      <div
-        className="absolute inset-0 w-full h-full z-0 overflow-hidden"
-        style={{ width: '100%', height: '100%', position: 'absolute', inset: 0 }}
-      >
-        <Grainient
-          colors={['#090714', '#170f2f', '#361b58', '#6d28d9', '#a855f7', '#06b6d4', '#fbcfe8']}
-          angle={55}
-          flow={0.8}
-          silk={0.35}
-          grainAmount={0.08}
-          type="linear"
-          bands={1}
-          softness={1}
-          scale={1}
-          speed={1}
-          grainSize={1.2}
-          grainAnimated
-          contrast={1}
-          saturation={1}
-          variation={0}
-          interactive
-          stir={1}
-          clickSwirl
-          intro
-          lightMode={false}
-          style={{ width: '100%', height: '100%' }}
-        />
-      </div>
-
-      {/* Official React Bits SwarmCursor wrapping Header and Hero Stage */}
-      <div className="relative z-10 w-full h-full min-h-screen flex flex-col justify-center">
-        <SwarmCursor
-          count={600}
-          size={2.2}
-          spread={90}
-          swirl={0.4}
-          clickEffect="burst"
-          color="#38bdf8"
-          accentColor="#e879f9"
-          hideCursor={false}
-          targets="a, button, [data-swarm-target]"
-          className="w-full h-full min-h-screen flex flex-col justify-center pt-32 pb-24"
-        >
-          {/* Clean Left-Aligned Hero Content matching the React Bits design */}
-          <div className="w-full max-w-6xl mx-auto px-6 sm:px-12 flex flex-col items-start text-left relative z-20">
+  const heroContent = (
+    <div className="w-full max-w-6xl mx-auto px-6 sm:px-12 flex flex-col items-start text-left relative z-20">
             {/* Satoshi 700 Headline with Entrance Animation and Scramble on Hover matching text color */}
             <motion.h1
               initial={{ opacity: 0, y: 25 }}
@@ -154,8 +110,63 @@ export function HeroSection() {
                 <span>Test Probe</span>
               </button>
             </motion.div>
+    </div>
+  );
+
+  return (
+    <section className="relative min-h-screen w-full flex items-center overflow-hidden isolate bg-[#090714]">
+      {/* Official React Bits Grainient Background with Iridescent Palette */}
+      <div
+        className="absolute inset-0 w-full h-full z-0 overflow-hidden"
+        style={{ width: '100%', height: '100%', position: 'absolute', inset: 0 }}
+      >
+        <Grainient
+          colors={['#090714', '#170f2f', '#361b58', '#6d28d9', '#a855f7', '#06b6d4', '#fbcfe8']}
+          angle={55}
+          flow={0.8}
+          silk={0.35}
+          grainAmount={0.08}
+          type="linear"
+          bands={1}
+          softness={1}
+          scale={1}
+          speed={1}
+          grainSize={1.2}
+          grainAnimated
+          contrast={1}
+          saturation={1}
+          variation={0}
+          interactive
+          stir={1}
+          clickSwirl
+          intro
+          lightMode={false}
+          style={{ width: '100%', height: '100%' }}
+        />
+      </div>
+
+      {/* SwarmCursor runs only on hover-capable desktop viewports */}
+      <div className="relative z-10 w-full h-full min-h-screen flex flex-col justify-center">
+        {isTouchOrMobile ? (
+          <div className="w-full h-full min-h-screen flex flex-col justify-center pt-32 pb-24">
+            {heroContent}
           </div>
-        </SwarmCursor>
+        ) : (
+          <SwarmCursor
+            count={600}
+            size={2.2}
+            spread={90}
+            swirl={0.4}
+            clickEffect="burst"
+            color="#38bdf8"
+            accentColor="#e879f9"
+            hideCursor={false}
+            targets="a, button, [data-swarm-target]"
+            className="w-full h-full min-h-screen flex flex-col justify-center pt-32 pb-24"
+          >
+            {heroContent}
+          </SwarmCursor>
+        )}
       </div>
     </section>
   );

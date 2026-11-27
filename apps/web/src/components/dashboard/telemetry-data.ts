@@ -16,10 +16,24 @@ export interface LatencyPoint {
   index: number;
   label: string;
   timestamp: string;
+  isoTimestamp?: string;
+  checkId?: string;
   p50: number;
   p95: number;
   incident?: boolean;
   note?: string;
+}
+
+export interface InspectedCheckSample {
+  monitorId: string;
+  checkId?: string;
+  timestamp: string;
+  isoTimestamp: string;
+  status: MonitorStatus;
+  statusCode?: number | null;
+  latencyMs: number;
+  timing: TimingBreakdownData | null;
+  pinned: boolean;
 }
 
 export interface IncidentWindow {
@@ -136,6 +150,48 @@ export interface RegionalWorkerTelemetry {
   errorRatePct: number;
 }
 
+export interface SlaReliabilitySummary {
+  uptimePct: number | null;
+  totalProbes: number;
+  successfulProbes: number;
+  failedProbes: number;
+  degradedProbes: number;
+  avgLatencyMs: number | null;
+  p50Ms: number | null;
+  p95Ms: number | null;
+}
+
+export interface PhaseLatencyAggregate {
+  sampleCount: number;
+  avgDnsMs: number | null;
+  avgTcpMs: number | null;
+  avgTlsMs: number | null;
+  avgTtfbMs: number | null;
+  avgTotalMs: number | null;
+  dominantPhase: string | null;
+}
+
+export interface EndpointRiskRow {
+  id: string;
+  name: string;
+  url: string;
+  status: MonitorStatus;
+  probeCount: number;
+  failedCount: number;
+  errorRatePct: number;
+  uptimePct: number | null;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  slowThresholdMs: number;
+}
+
+export const TIME_WINDOW_MS: Record<TimeRange, number> = {
+  '1h': 3600_000,
+  '24h': 86400_000,
+  '7d': 7 * 86400_000,
+  '30d': 30 * 86400_000,
+};
+
 export type AlertDeliveryLogItem = AlertDeliveryRecord;
 
 export function createEmptySeries(): MonitorTelemetry['series'] {
@@ -162,7 +218,7 @@ export function formatRelativeTimestamp(isoTimestamp?: string): string {
   return `${diffDay} day${diffDay === 1 ? '' : 's'} ago`;
 }
 
-function formatUtcStamp(iso?: string): string {
+export function formatUtcStamp(iso?: string): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
@@ -285,6 +341,8 @@ export function mapApiMonitorToTelemetry(
         index: idx,
         label,
         timestamp: formatUtcStamp(c.timestamp),
+        isoTimestamp: c.timestamp,
+        checkId: c.checkId,
         p50: c.latencyMs,
         p95: c.latencyMs,
         incident: c.status === 'DOWN',
@@ -441,14 +499,11 @@ export function computeAnalyticsFromRealData(
   maxScale: number;
   statusDistribution: StatusDistributionBucket[];
   workerTelemetry: RegionalWorkerTelemetry | null;
+  slaOverview: SlaReliabilitySummary;
+  phaseBreakdown: PhaseLatencyAggregate;
+  endpointRiskRows: EndpointRiskRow[];
 } {
-  const windowMsMap: Record<TimeRange, number> = {
-    '1h': 3600_000,
-    '24h': 86400_000,
-    '7d': 7 * 86400_000,
-    '30d': 30 * 86400_000,
-  };
-  const cutoffMs = Date.now() - windowMsMap[timeRange];
+  const cutoffMs = Date.now() - TIME_WINDOW_MS[timeRange];
 
   let c2xx = 0;
   let c3xx = 0;
@@ -457,12 +512,16 @@ export function computeAnalyticsFromRealData(
   let cNetErr = 0;
 
   let dnsSum = 0;
+  let tcpSum = 0;
   let tlsSum = 0;
   let ttfbSum = 0;
   let timingCount = 0;
   let tlsTimingCount = 0;
   let totalChecksInWindow = 0;
   let failedChecksInWindow = 0;
+  let degradedChecksInWindow = 0;
+  const allLatencies: number[] = [];
+  const endpointRiskRows: EndpointRiskRow[] = [];
 
   const comparisonRows = monitors.map((mon) => {
     const rawChecks = (checksByMonitorId[mon.id] ?? []).filter(
@@ -470,6 +529,19 @@ export function computeAnalyticsFromRealData(
     );
 
     if (rawChecks.length === 0) {
+      endpointRiskRows.push({
+        id: mon.id,
+        name: mon.name,
+        url: mon.url,
+        status: mon.status,
+        probeCount: 0,
+        failedCount: 0,
+        errorRatePct: 0,
+        uptimePct: null,
+        p50Ms: null,
+        p95Ms: null,
+        slowThresholdMs: mon.slowThresholdMs,
+      });
       return {
         id: mon.id,
         name: mon.name,
@@ -486,10 +558,15 @@ export function computeAnalyticsFromRealData(
     const p95 = latencies[p95Idx] ?? latencies[latencies.length - 1];
     const peak = latencies[latencies.length - 1];
 
+    let monFailed = 0;
     for (const c of rawChecks) {
       totalChecksInWindow += 1;
+      allLatencies.push(c.latencyMs);
       if (c.status === 'DOWN') {
         failedChecksInWindow += 1;
+        monFailed += 1;
+      } else if (c.latencyMs >= mon.slowThresholdMs) {
+        degradedChecksInWindow += 1;
       }
 
       if (typeof c.statusCode === 'number') {
@@ -503,6 +580,7 @@ export function computeAnalyticsFromRealData(
 
       if (c.timing) {
         dnsSum += c.timing.dnsMs;
+        tcpSum += c.timing.tcpMs;
         ttfbSum += c.timing.ttfbMs;
         timingCount += 1;
         if (c.timing.tlsMs > 0) {
@@ -511,6 +589,21 @@ export function computeAnalyticsFromRealData(
         }
       }
     }
+
+    const monErrorRatePct = Number(((monFailed / rawChecks.length) * 100).toFixed(2));
+    endpointRiskRows.push({
+      id: mon.id,
+      name: mon.name,
+      url: mon.url,
+      status: mon.status,
+      probeCount: rawChecks.length,
+      failedCount: monFailed,
+      errorRatePct: monErrorRatePct,
+      uptimePct: Number((100 - monErrorRatePct).toFixed(2)),
+      p50Ms: p50,
+      p95Ms: p95,
+      slowThresholdMs: mon.slowThresholdMs,
+    });
 
     return {
       id: mon.id,
@@ -571,16 +664,57 @@ export function computeAnalyticsFromRealData(
       ? Number(((failedChecksInWindow / totalChecksInWindow) * 100).toFixed(2))
       : 0;
 
+  const sortedAllLatencies = [...allLatencies].sort((a, b) => a - b);
+  const avgLatencyMs =
+    allLatencies.length > 0
+      ? Math.round(allLatencies.reduce((sum, v) => sum + v, 0) / allLatencies.length)
+      : null;
+  const overallP50 =
+    sortedAllLatencies.length > 0
+      ? sortedAllLatencies[Math.floor(sortedAllLatencies.length * 0.5)]
+      : null;
+  const overallP95 =
+    sortedAllLatencies.length > 0
+      ? sortedAllLatencies[
+          Math.min(sortedAllLatencies.length - 1, Math.floor(sortedAllLatencies.length * 0.95))
+        ]
+      : null;
+
+  const avgDnsMs = timingCount > 0 ? Math.round(dnsSum / timingCount) : null;
+  const avgTcpMs = timingCount > 0 ? Math.round(tcpSum / timingCount) : null;
+  const avgTlsMs = tlsTimingCount > 0 ? Math.round(tlsSum / tlsTimingCount) : null;
+  const avgTtfbMs = timingCount > 0 ? Math.round(ttfbSum / timingCount) : null;
+  const avgTotalMs =
+    avgDnsMs !== null && avgTcpMs !== null && avgTtfbMs !== null
+      ? avgDnsMs + avgTcpMs + (avgTlsMs ?? 0) + avgTtfbMs
+      : null;
+
+  const phasePairs = [
+    { label: 'DNS Lookup', val: avgDnsMs },
+    { label: 'TCP Connect', val: avgTcpMs },
+    { label: 'TLS Handshake', val: avgTlsMs },
+    { label: 'TTFB', val: avgTtfbMs },
+  ].filter((p): p is { label: string; val: number } => p.val !== null);
+  const dominantPhase =
+    phasePairs.length > 0
+      ? phasePairs.reduce((best, cur) => (cur.val > best.val ? cur : best)).label
+      : null;
+
+  endpointRiskRows.sort((a, b) => {
+    if (b.errorRatePct !== a.errorRatePct) return b.errorRatePct - a.errorRatePct;
+    return (b.p95Ms ?? -1) - (a.p95Ms ?? -1);
+  });
+
   const workerTelemetry: RegionalWorkerTelemetry | null =
     totalChecksInWindow > 0
       ? {
-          region: 'ap-southeast-1 (AWS Lambda)',
+          region: 'ap-southeast-1',
           status: errorRatePct >= 25 ? 'DEGRADED' : 'HEALTHY',
           sampleCount: totalChecksInWindow,
           activeMonitors: monitors.length,
-          avgDnsMs: timingCount > 0 ? Math.round(dnsSum / timingCount) : null,
-          avgTlsMs: tlsTimingCount > 0 ? Math.round(tlsSum / tlsTimingCount) : null,
-          avgTtfbMs: timingCount > 0 ? Math.round(ttfbSum / timingCount) : null,
+          avgDnsMs,
+          avgTlsMs,
+          avgTtfbMs,
           errorRatePct,
         }
       : null;
@@ -590,5 +724,26 @@ export function computeAnalyticsFromRealData(
     maxScale,
     statusDistribution,
     workerTelemetry,
+    slaOverview: {
+      uptimePct:
+        totalChecksInWindow > 0 ? Number((100 - errorRatePct).toFixed(2)) : null,
+      totalProbes: totalChecksInWindow,
+      successfulProbes: totalChecksInWindow - failedChecksInWindow,
+      failedProbes: failedChecksInWindow,
+      degradedProbes: degradedChecksInWindow,
+      avgLatencyMs,
+      p50Ms: overallP50,
+      p95Ms: overallP95,
+    },
+    phaseBreakdown: {
+      sampleCount: timingCount,
+      avgDnsMs,
+      avgTcpMs,
+      avgTlsMs,
+      avgTtfbMs,
+      avgTotalMs,
+      dominantPhase,
+    },
+    endpointRiskRows,
   };
 }
