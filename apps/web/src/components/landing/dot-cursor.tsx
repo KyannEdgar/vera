@@ -1,12 +1,15 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { useIsTouchOrMobile } from '@/lib/use-is-touch-or-mobile';
 
 export function DotCursor() {
   const dotRef = useRef<HTMLDivElement>(null);
   const [isHovered, setIsHovered] = useState(false);
+  const isTouchOrMobile = useIsTouchOrMobile();
 
   useEffect(() => {
+    if (isTouchOrMobile) return;
     const dot = dotRef.current;
     if (!dot) return;
 
@@ -39,7 +42,11 @@ export function DotCursor() {
       document.removeEventListener('mouseleave', onLeave);
       document.removeEventListener('mouseover', onPointerOver);
     };
-  }, []);
+  }, [isTouchOrMobile]);
+
+  if (isTouchOrMobile) {
+    return null;
+  }
 
   return (
     <div

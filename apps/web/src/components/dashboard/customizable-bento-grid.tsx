@@ -39,6 +39,7 @@ interface CustomizableBentoGridProps {
   tools: DashboardBentoTool[];
   showMonitorSwitcher?: boolean;
   monitorKey?: string;
+  toolbarLeft?: React.ReactNode;
   toolbarExtra?: React.ReactNode;
 }
 
@@ -47,6 +48,7 @@ export function CustomizableBentoGrid({
   tools,
   showMonitorSwitcher = false,
   monitorKey,
+  toolbarLeft,
   toolbarExtra,
 }: CustomizableBentoGridProps) {
   const {
@@ -290,12 +292,12 @@ export function CustomizableBentoGrid({
                 </button>
               </>
             ) : (
-              toolbarExtra
+              toolbarLeft ?? toolbarExtra
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {showMonitorSwitcher ? toolbarExtra : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {showMonitorSwitcher || toolbarLeft ? toolbarExtra : null}
 
             <button
               type="button"

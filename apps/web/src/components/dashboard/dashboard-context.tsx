@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   QueryClient,
@@ -48,6 +48,7 @@ import {
   mapApiMonitorToTelemetry,
   type DashboardSection,
   type IncidentUiItem,
+  type InspectedCheckSample,
   type MonitorTelemetry,
   type RootCauseSummary,
   type TimeRange,
@@ -72,7 +73,14 @@ export const DEFAULT_TOOL_ORDERS: Record<DashboardSection, string[]> = {
     'check-log',
   ],
   incidents: ['incident-timeline', 'root-cause-breakdown', 'alert-delivery-logs'],
-  analytics: ['multi-monitor-latency', 'status-code-distribution', 'regional-edge-health'],
+  analytics: [
+    'sla-reliability-overview',
+    'multi-monitor-latency',
+    'status-code-distribution',
+    'phase-latency-bottleneck',
+    'slowest-error-endpoints',
+    'regional-edge-health',
+  ],
   settings: ['account-plan-quotas', 'appearance-surface-mode', 'tool-visibility-layout'],
 };
 
@@ -94,9 +102,12 @@ export const TELEMETRY_TOOL_CATALOG: Record<
     { id: 'alert-delivery-logs', title: 'Alert Delivery Logs (SQS / SES)' },
   ],
   analytics: [
+    { id: 'sla-reliability-overview', title: 'Uptime & Reliability' },
     { id: 'multi-monitor-latency', title: 'Multi-Monitor Latency Comparison' },
     { id: 'status-code-distribution', title: 'Status Code Distribution' },
-    { id: 'regional-edge-health', title: 'Regional Edge Health' },
+    { id: 'phase-latency-bottleneck', title: 'Phase Latency Bottleneck Breakdown' },
+    { id: 'slowest-error-endpoints', title: 'Endpoint Speed & Health' },
+    { id: 'regional-edge-health', title: 'Regional Telemetry' },
   ],
 };
 
@@ -159,6 +170,8 @@ interface DashboardContextType {
   selectedMonitorId: string;
   selectMonitorById: (id: string) => void;
   allChecksByMonitorId: Record<string, CheckLogRecord[]>;
+  inspectedCheck: InspectedCheckSample | null;
+  setInspectedCheck: React.Dispatch<React.SetStateAction<InspectedCheckSample | null>>;
   addMonitor: (input: ProbeConfigPayload) => Promise<MutationActionResult>;
   updateMonitor: (id: string, input: ProbeConfigPayload) => Promise<MutationActionResult>;
   deleteMonitor: (id: string) => Promise<MutationActionResult>;
@@ -220,6 +233,7 @@ function DashboardInnerProvider({ children }: { children: React.ReactNode }) {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingMonitorId, setEditingMonitorId] = useState<string | null>(null);
   const [maximizedToolId, setMaximizedToolId] = useState<string | null>(null);
+  const [inspectedCheck, setInspectedCheck] = useState<InspectedCheckSample | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const apiConfigured = hasApiBaseUrl();
@@ -382,13 +396,25 @@ function DashboardInnerProvider({ children }: { children: React.ReactNode }) {
     })),
   });
 
+  // Stabilize allChecksByMonitorId by query update timestamps so unrelated UI state
+  // updates (e.g. chart hover/pin) never recreate monitor references or trigger re-animations.
+  const checksSignature = monitorRecords
+    .map((mon, idx) => {
+      const q = monitorChecksQueries[idx];
+      return `${mon.monitorId}:${q?.dataUpdatedAt ?? 0}:${q?.data?.checks.length ?? 0}`;
+    })
+    .join('|');
+  const checksSnapshotRef = useRef({ monitorRecords, monitorChecksQueries });
+  checksSnapshotRef.current = { monitorRecords, monitorChecksQueries };
+
   const allChecksByMonitorId = useMemo(() => {
+    const { monitorRecords: recs, monitorChecksQueries: qs } = checksSnapshotRef.current;
     const map: Record<string, CheckLogRecord[]> = {};
-    monitorRecords.forEach((mon, idx) => {
-      map[mon.monitorId] = monitorChecksQueries[idx]?.data?.checks ?? [];
+    recs.forEach((mon, idx) => {
+      map[mon.monitorId] = qs[idx]?.data?.checks ?? [];
     });
     return map;
-  }, [monitorRecords, monitorChecksQueries]);
+  }, [checksSignature]);
 
   const monitors = useMemo<MonitorTelemetry[]>(() => {
     return monitorRecords.map((rec) =>
@@ -466,6 +492,7 @@ function DashboardInnerProvider({ children }: { children: React.ReactNode }) {
 
   const selectMonitorById = (id: string) => {
     setActionError(null);
+    setInspectedCheck(null);
     setPrefs((prev) => ({ ...prev, selectedMonitorId: id }));
   };
 
@@ -733,6 +760,8 @@ function DashboardInnerProvider({ children }: { children: React.ReactNode }) {
         selectedMonitorId: selectedMonitor?.id ?? '',
         selectMonitorById,
         allChecksByMonitorId,
+        inspectedCheck,
+        setInspectedCheck,
         addMonitor,
         updateMonitor,
         deleteMonitor,

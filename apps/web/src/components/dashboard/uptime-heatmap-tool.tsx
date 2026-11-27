@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useDashboard } from './dashboard-context';
 import type { UptimeDay } from './telemetry-data';
 
@@ -12,10 +12,12 @@ interface UptimeHeatmapToolProps {
 export function UptimeHeatmapTool({ wide = false, isMaximized = false }: UptimeHeatmapToolProps) {
   const { selectedMonitor } = useDashboard();
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+
+  const days = selectedMonitor?.heatmap90d ?? [];
+  const reversedDays = useMemo(() => [...days].map((d, idx) => ({ ...d, idx })).reverse(), [days]);
 
   if (!selectedMonitor) return null;
-
-  const days = selectedMonitor.heatmap90d;
 
   if (days.length === 0) {
     return (
@@ -34,7 +36,8 @@ export function UptimeHeatmapTool({ wide = false, isMaximized = false }: UptimeH
     );
   }
 
-  const safeIdx = hoveredIdx !== null ? Math.min(days.length - 1, hoveredIdx) : days.length - 1;
+  const activeIdx = hoveredIdx ?? selectedIdx;
+  const safeIdx = activeIdx !== null ? Math.min(days.length - 1, activeIdx) : days.length - 1;
   const inspectedDay: UptimeDay = days[safeIdx];
 
   const colorForState = (state: UptimeDay['state'], selected: boolean) => {
@@ -49,7 +52,7 @@ export function UptimeHeatmapTool({ wide = false, isMaximized = false }: UptimeH
   };
 
   return (
-    <div className={isMaximized ? 'flex-1 flex flex-col justify-between gap-4 min-h-0' : 'space-y-3.5'}>
+    <div className={isMaximized ? 'flex-1 flex flex-col gap-4 min-h-0' : 'space-y-3.5'}>
       <div className="rounded-xl bg-black/45 border border-white/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 font-satoshi text-xs sm:text-sm font-semibold tabular-nums">
         <div className="flex items-center gap-2">
           <span
@@ -82,11 +85,7 @@ export function UptimeHeatmapTool({ wide = false, isMaximized = false }: UptimeH
         </div>
       </div>
 
-      <div
-        className={`relative p-3.5 rounded-xl bg-black/35 border border-white/10 ${
-          isMaximized ? 'flex-1 flex flex-col justify-center' : ''
-        }`}
-      >
+      <div className="relative p-3.5 rounded-xl bg-black/35 border border-white/10">
         <div
           className={`grid gap-1.5 ${
             wide || isMaximized
@@ -96,21 +95,22 @@ export function UptimeHeatmapTool({ wide = false, isMaximized = false }: UptimeH
           onMouseLeave={() => setHoveredIdx(null)}
         >
           {days.map((day, idx) => {
-            const isHovered = hoveredIdx === idx;
+            const isHighlighted = activeIdx === idx;
             return (
               <div key={day.date} className="relative flex items-center justify-center">
                 <button
                   type="button"
                   onMouseEnter={() => setHoveredIdx(idx)}
                   onFocus={() => setHoveredIdx(idx)}
+                  onClick={() => setSelectedIdx((curr) => (curr === idx ? null : idx))}
                   aria-label={`${day.date}: ${day.uptimePct}% uptime, ${day.incidents} incidents`}
                   className={`w-full aspect-square rounded-[4px] transition-transform duration-150 cursor-pointer outline-none ${colorForState(
                     day.state,
-                    isHovered
+                    isHighlighted
                   )}`}
                 />
 
-                {isHovered && (
+                {hoveredIdx === idx && (
                   <div className="pointer-events-none absolute bottom-full mb-2 left-1/2 -translate-x-1/2 z-30 w-44 rounded-xl bg-[#0d0b16]/95 border border-white/20 px-3 py-2 shadow-2xl font-satoshi text-xs font-semibold tabular-nums">
                     <div className="font-bold text-white">{day.date}</div>
                     <div className="mt-1 flex items-center justify-between text-zinc-200">
@@ -148,6 +148,65 @@ export function UptimeHeatmapTool({ wide = false, isMaximized = false }: UptimeH
           <span>Today</span>
         </div>
       </div>
+
+      {isMaximized && (
+        <div className="space-y-2 pt-2 border-t border-white/10 min-h-0 flex-1 flex flex-col">
+          <div className="flex items-center justify-between text-xs">
+            <h4 className="font-satoshi font-bold text-zinc-200 uppercase tracking-wider text-[11px]">
+              Daily Uptime Breakdown ({days.length} days)
+            </h4>
+            <span className="font-satoshi text-zinc-400">Newest first · click row to highlight</span>
+          </div>
+          <div className="overflow-x-auto max-h-[320px] overflow-y-auto rounded-xl border border-white/10 bg-black/35">
+            <table className="w-full text-left border-collapse font-mono text-xs tabular-nums">
+              <thead className="sticky top-0 bg-[#12101a] z-10">
+                <tr className="border-b border-white/10 font-satoshi text-zinc-200 text-[11px] font-bold uppercase tracking-wider">
+                  <th className="py-2 px-3">Date (UTC)</th>
+                  <th className="py-2 px-3">Health</th>
+                  <th className="py-2 px-3">Uptime %</th>
+                  <th className="py-2 px-3">Incidents</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {reversedDays.map((day) => {
+                  const isRowActive = activeIdx === day.idx;
+                  const stateLabel =
+                    day.state === 'red' ? 'OUTAGE' : day.state === 'yellow' ? 'DEGRADED' : 'NOMINAL';
+                  const badgeClass =
+                    day.state === 'red'
+                      ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+                      : day.state === 'yellow'
+                        ? 'bg-amber-500/20 border-amber-400/40 text-amber-300'
+                        : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300';
+
+                  return (
+                    <tr
+                      key={day.date}
+                      onMouseEnter={() => setHoveredIdx(day.idx)}
+                      onMouseLeave={() => setHoveredIdx(null)}
+                      onClick={() => setSelectedIdx((curr) => (curr === day.idx ? null : day.idx))}
+                      className={`cursor-pointer transition-colors ${
+                        isRowActive ? 'bg-purple-500/15 hover:bg-purple-500/20' : 'hover:bg-white/[0.04]'
+                      }`}
+                    >
+                      <td className="py-2 px-3 text-white font-bold whitespace-nowrap">{day.date}</td>
+                      <td className="py-2 px-3 whitespace-nowrap">
+                        <span className={`px-2 py-0.5 rounded border text-[10px] font-bold ${badgeClass}`}>
+                          {stateLabel}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 text-zinc-100 font-bold whitespace-nowrap">
+                        {day.uptimePct.toFixed(2)}%
+                      </td>
+                      <td className="py-2 px-3 text-zinc-300 whitespace-nowrap">{day.incidents}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -62,7 +62,13 @@ export function LatencyRangeControls() {
 }
 
 export function LatencyChartTool({ isMaximized = false }: { isMaximized?: boolean }) {
-  const { selectedMonitor, timeRange } = useDashboard();
+  const {
+    selectedMonitor,
+    timeRange,
+    allChecksByMonitorId,
+    inspectedCheck,
+    setInspectedCheck,
+  } = useDashboard();
   const plotRef = useRef<HTMLDivElement>(null);
   const chartAnimRef = useRef<HTMLDivElement>(null);
   const firstMountRef = useRef(true);
@@ -70,11 +76,17 @@ export function LatencyChartTool({ isMaximized = false }: { isMaximized?: boolea
 
   const points = selectedMonitor?.series[timeRange].points ?? [];
   const incidentWindows = selectedMonitor?.series[timeRange].incidentWindows ?? [];
+  const monitorId = selectedMonitor?.id ?? '';
+  const rawChecks = monitorId ? (allChecksByMonitorId[monitorId] ?? []) : [];
+
+  const isPinnedForMonitor = Boolean(
+    monitorId && inspectedCheck?.pinned && inspectedCheck.monitorId === monitorId
+  );
 
   useEffect(() => {
     setHoverIdx(null);
     const el = chartAnimRef.current;
-    if (!el || !selectedMonitor) return;
+    if (!el || !monitorId) return;
     if (firstMountRef.current) {
       firstMountRef.current = false;
       return;
@@ -85,7 +97,7 @@ export function LatencyChartTool({ isMaximized = false }: { isMaximized?: boolea
       { opacity: 0.45, y: 6 },
       { opacity: 1, y: 0, duration: 0.28, ease: 'power2.out' }
     );
-  }, [timeRange, selectedMonitor, points.length]);
+  }, [timeRange, monitorId]);
 
   const { maxY, p50Coords, p95Coords, p50Paths, p95Paths } = useMemo(() => {
     if (points.length === 0) {
@@ -146,6 +158,33 @@ export function LatencyChartTool({ isMaximized = false }: { isMaximized?: boolea
     );
   }
 
+  const resolvePointIndex = (clientX: number): number | null => {
+    const rect = plotRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || points.length === 0) return null;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    return Math.round(ratio * (points.length - 1));
+  };
+
+  const buildInspectedSample = (idx: number, pinned: boolean) => {
+    if (!selectedMonitor || !points[idx]) return null;
+    const pt = points[idx];
+    const matched =
+      rawChecks.find((c) => pt.checkId && c.checkId === pt.checkId) ??
+      rawChecks.find((c) => pt.isoTimestamp && c.timestamp === pt.isoTimestamp) ??
+      null;
+    return {
+      monitorId: selectedMonitor.id,
+      checkId: matched?.checkId ?? pt.checkId,
+      timestamp: pt.timestamp,
+      isoTimestamp: matched?.timestamp ?? pt.isoTimestamp ?? pt.timestamp,
+      status: matched?.status ?? (pt.incident ? ('DOWN' as const) : ('UP' as const)),
+      statusCode: matched?.statusCode ?? null,
+      latencyMs: matched?.latencyMs ?? pt.p50,
+      timing: matched?.timing ?? null,
+      pinned,
+    };
+  };
+
   const safeIdx = hoverIdx !== null ? Math.min(points.length - 1, hoverIdx) : points.length - 1;
   const activePoint: LatencyPoint = points[safeIdx];
   const denom = Math.max(1, points.length - 1);
@@ -154,11 +193,33 @@ export function LatencyChartTool({ isMaximized = false }: { isMaximized?: boolea
   const activeP95YPct = hoverIdx !== null ? (p95Coords[safeIdx][1] / SVG_H) * 100 : null;
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const rect = plotRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return;
-    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-    const idx = Math.round(ratio * (points.length - 1));
+    const idx = resolvePointIndex(e.clientX);
+    if (idx === null || idx === hoverIdx) return;
     setHoverIdx(idx);
+    if (isPinnedForMonitor) return;
+    const sample = buildInspectedSample(idx, false);
+    if (sample) setInspectedCheck(sample);
+  };
+
+  const handleChartClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const idx = resolvePointIndex(e.clientX);
+    if (idx === null || !selectedMonitor) return;
+    setHoverIdx(idx);
+    const sample = buildInspectedSample(idx, true);
+    if (!sample) return;
+    setInspectedCheck((prev) => {
+      const sameSample =
+        prev?.pinned &&
+        prev.monitorId === selectedMonitor.id &&
+        ((prev.checkId && sample.checkId && prev.checkId === sample.checkId) ||
+          prev.timestamp === sample.timestamp);
+      return sameSample ? null : sample;
+    });
+  };
+
+  const handlePointerLeave = () => {
+    setHoverIdx(null);
+    setInspectedCheck((prev) => (prev?.pinned ? prev : null));
   };
 
   const yTicks = [maxY, Math.round(maxY * 0.5), 0];
@@ -191,7 +252,18 @@ export function LatencyChartTool({ isMaximized = false }: { isMaximized?: boolea
           </div>
         </div>
 
-        <div className="min-w-0 flex-1 flex items-center justify-between sm:justify-end gap-2.5 font-satoshi text-xs font-semibold tabular-nums flex-nowrap">
+        <div className="min-w-0 flex-1 flex items-center justify-between sm:justify-end gap-2 font-satoshi text-xs font-semibold tabular-nums flex-nowrap">
+          {isPinnedForMonitor && inspectedCheck && (
+            <button
+              type="button"
+              onClick={() => setInspectedCheck(null)}
+              title="Unpin sample from Timing Breakdown"
+              className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-bold text-[11px] hover:bg-cyan-500/30 transition-colors cursor-pointer"
+            >
+              <span>Pinned</span>
+              <span aria-hidden="true">×</span>
+            </button>
+          )}
           <span
             title={activePoint.note || undefined}
             aria-hidden={!activePoint.note}
@@ -206,7 +278,7 @@ export function LatencyChartTool({ isMaximized = false }: { isMaximized?: boolea
             {activePoint.note || 'Nominal'}
           </span>
           <span className="shrink-0 tabular-nums w-[155px] text-right text-zinc-300 font-semibold whitespace-nowrap">
-            {activePoint.timestamp}
+            {isPinnedForMonitor && inspectedCheck ? inspectedCheck.timestamp : activePoint.timestamp}
           </span>
         </div>
       </div>
@@ -224,7 +296,8 @@ export function LatencyChartTool({ isMaximized = false }: { isMaximized?: boolea
             ref={plotRef}
             onPointerMove={handlePointerMove}
             onPointerDown={handlePointerMove}
-            onPointerLeave={() => setHoverIdx(null)}
+            onClick={handleChartClick}
+            onPointerLeave={handlePointerLeave}
             className={`relative w-full rounded-xl bg-black/35 border border-white/10 overflow-hidden cursor-crosshair touch-pan-y ${
               isMaximized ? 'flex-1 min-h-[420px] sm:min-h-[460px] h-full' : 'h-[225px] sm:h-[245px]'
             }`}
@@ -232,7 +305,7 @@ export function LatencyChartTool({ isMaximized = false }: { isMaximized?: boolea
             <svg
               viewBox={`0 0 ${SVG_W} ${SVG_H}`}
               preserveAspectRatio="none"
-              className="w-full h-full block"
+              className="pointer-events-none w-full h-full block"
               aria-label="p50 and p95 latency chart"
             >
               <defs>
