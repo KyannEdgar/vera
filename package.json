@@ -11,6 +11,6 @@
     "diff": "pnpm --filter @vera/api exec cdk diff"
   },
   "devDependencies": {
-    "typescript": "^5.8.2"
+    "typescript": "^5.9.3"
   }
 }

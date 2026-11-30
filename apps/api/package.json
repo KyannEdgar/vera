@@ -14,28 +14,28 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@aws-lambda-powertools/logger": "^2.16.0",
-    "@aws-lambda-powertools/metrics": "^2.16.0",
-    "@aws-lambda-powertools/tracer": "^2.16.0",
-    "@aws-sdk/client-dynamodb": "^3.758.0",
-    "@aws-sdk/client-scheduler": "^3.758.0",
-    "@aws-sdk/client-ses": "^3.758.0",
-    "@aws-sdk/client-sesv2": "^3.1177.0",
-    "@aws-sdk/client-sqs": "^3.758.0",
-    "@aws-sdk/lib-dynamodb": "^3.758.0",
+    "@aws-lambda-powertools/logger": "^2.37.0",
+    "@aws-lambda-powertools/metrics": "^2.37.0",
+    "@aws-lambda-powertools/tracer": "^2.37.0",
+    "@aws-sdk/client-dynamodb": "^3.1179.0",
+    "@aws-sdk/client-scheduler": "^3.1179.0",
+    "@aws-sdk/client-ses": "^3.1179.0",
+    "@aws-sdk/client-sesv2": "^3.1179.0",
+    "@aws-sdk/client-sqs": "^3.1179.0",
+    "@aws-sdk/lib-dynamodb": "^3.1179.0",
     "@vera/shared": "workspace:*",
-    "aws-cdk-lib": "^2.180.0",
-    "constructs": "^10.4.2",
-    "zod": "^3.24.2"
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.8.1",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
-    "@types/aws-lambda": "^8.10.147",
-    "@types/node": "^22.13.9",
-    "aws-cdk": "^2.180.0",
+    "@types/aws-lambda": "^8.10.164",
+    "@types/node": "^22.20.7",
+    "aws-cdk": "^2.1149.0",
     "aws-sdk-client-mock": "^4.1.0",
-    "esbuild": "^0.25.0",
-    "tsx": "^4.19.3",
-    "typescript": "^5.8.2",
-    "vitest": "^3.0.7"
+    "esbuild": "^0.25.12",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
   }
 }
