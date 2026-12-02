@@ -476,7 +476,6 @@ export function computeRootCauseBreakdown(incidents: IncidentRecord[]): RootCaus
   const total = Math.max(1, incidents.length);
   return Array.from(counts.values())
     .sort((a, b) => b.count - a.count)
-    .slice(0, 6)
     .map((entry) => ({
       ...entry,
       sharePct: Math.round((entry.count / total) * 100),

@@ -400,6 +400,72 @@ describe('Monitor API CRUD Handlers', () => {
       expect(body.count).toBe(2);
       expect(body.checks[0].latencyMs).toBe(120);
     });
+
+    it('supports >100 limit, from/to SK range, and cursor pagination in get-checks', async () => {
+      ddbMock.on(GetCommand).resolves({
+        Item: {
+          PK: `TENANT#${tenantId}`,
+          SK: 'MONITOR#mon-1',
+          monitorId: 'mon-1',
+        },
+      });
+
+      const lastKey = { PK: 'MONITOR#mon-1', SK: 'CHECK#2026-11-15T10:00:00.000Z' };
+      ddbMock.on(QueryCommand).resolves({
+        Items: [
+          {
+            PK: 'MONITOR#mon-1',
+            SK: 'CHECK#2026-11-23T12:05:00.000Z',
+            checkId: 'c1',
+            status: 'UP',
+            latencyMs: 95,
+          },
+        ],
+        LastEvaluatedKey: lastKey,
+      });
+
+      const event = createEvent('GET', '/v1/monitors/mon-1/checks', undefined, { monitorId: 'mon-1' }, {
+        limit: '500',
+        from: '2026-11-01T00:00:00.000Z',
+        to: '2026-11-30T23:59:59.000Z',
+      });
+      const response = await getChecksHandler(event);
+      expect(response.statusCode).toBe(200);
+      const body = JSON.parse(response.body!);
+      expect(body.nextCursor).toBeTruthy();
+
+      const queryCall = ddbMock.commandCalls(QueryCommand)[0].args[0].input;
+      expect(queryCall.Limit).toBe(500);
+      expect(queryCall.KeyConditionExpression).toBe('PK = :pk AND SK BETWEEN :skFrom AND :skTo');
+      expect(queryCall.ExpressionAttributeValues?.[':skFrom']).toBe('CHECK#2026-11-01T00:00:00.000Z');
+
+      const page2 = await getChecksHandler(
+        createEvent('GET', '/v1/monitors/mon-1/checks', undefined, { monitorId: 'mon-1' }, {
+          cursor: body.nextCursor,
+        })
+      );
+      expect(page2.statusCode).toBe(200);
+      const queryCall2 = ddbMock.commandCalls(QueryCommand)[1].args[0].input;
+      expect(queryCall2.ExclusiveStartKey).toEqual(lastKey);
+    });
+
+    it('rejects cross-monitor tampered cursor or invalid date range with 400', async () => {
+      const badCursor = Buffer.from(
+        JSON.stringify({ PK: 'MONITOR#mon-other', SK: 'CHECK#2026-11-01T00:00:00.000Z' })
+      ).toString('base64url');
+      const resBadCursor = await getChecksHandler(
+        createEvent('GET', '/v1/monitors/mon-1/checks', undefined, { monitorId: 'mon-1' }, { cursor: badCursor })
+      );
+      expect(resBadCursor.statusCode).toBe(400);
+
+      const resBadRange = await getChecksHandler(
+        createEvent('GET', '/v1/monitors/mon-1/checks', undefined, { monitorId: 'mon-1' }, {
+          from: '2026-11-20T00:00:00.000Z',
+          to: '2026-11-10T00:00:00.000Z',
+        })
+      );
+      expect(resBadRange.statusCode).toBe(400);
+    });
   });
 
   describe('get-account and probe-now handlers', () => {
@@ -563,6 +629,42 @@ describe('Monitor API CRUD Handlers', () => {
       const body = JSON.parse(response.body!);
       expect(body.count).toBe(1);
       expect(body.alerts[0].alertId).toBe('alt-1');
+    });
+
+    it('supports from/to date range and nextCursor across incidents and alerts', async () => {
+      const incLastKey = { PK: `TENANT#${tenantId}`, SK: 'INCIDENT#INC-9' };
+      ddbMock.on(QueryCommand).resolves({ Items: [], LastEvaluatedKey: incLastKey });
+
+      const incRes = await listIncidentsHandler(
+        createEvent('GET', '/incidents', undefined, undefined, {
+          limit: '400',
+          from: '2026-11-01T00:00:00.000Z',
+          to: '2026-11-30T23:59:59.000Z',
+        })
+      );
+      expect(incRes.statusCode).toBe(200);
+      const incBody = JSON.parse(incRes.body!);
+      expect(incBody.nextCursor).toBeTruthy();
+      const incQuery = ddbMock.commandCalls(QueryCommand)[0].args[0].input;
+      expect(incQuery.Limit).toBe(400);
+      expect(incQuery.FilterExpression).toBe('startedAt BETWEEN :from AND :to');
+
+      const alertLastKey = { PK: `TENANT#${tenantId}`, SK: 'ALERT#2026-11-15T00:00:00.000Z#alt-9' };
+      ddbMock.on(QueryCommand).resolves({ Items: [], LastEvaluatedKey: alertLastKey });
+
+      const alertRes = await listAlertsHandler(
+        createEvent('GET', '/alerts', undefined, undefined, {
+          limit: '1500',
+          from: '2026-11-01T00:00:00.000Z',
+          to: '2026-11-30T23:59:59.000Z',
+        })
+      );
+      expect(alertRes.statusCode).toBe(200);
+      const alertBody = JSON.parse(alertRes.body!);
+      expect(alertBody.nextCursor).toBeTruthy();
+      const alertQuery = ddbMock.commandCalls(QueryCommand)[1].args[0].input;
+      expect(alertQuery.Limit).toBe(1000);
+      expect(alertQuery.KeyConditionExpression).toBe('PK = :pk AND SK BETWEEN :skFrom AND :skTo');
     });
   });
 });

@@ -8,6 +8,7 @@ import {
   Analytics01Icon,
   CheckmarkCircle02Icon,
   Clock01Icon,
+  Download01Icon,
   Globe02Icon,
 } from '@hugeicons/core-free-icons';
 import { useDashboard } from '@/components/dashboard/dashboard-context';
@@ -17,6 +18,7 @@ import {
 } from '@/components/dashboard/customizable-bento-grid';
 import { LatencyRangeControls } from '@/components/dashboard/latency-chart-tool';
 import { FilterPillGroup, FilterSelect } from '@/components/dashboard/filter-controls';
+import { TelemetryExportTool } from '@/components/dashboard/telemetry-export-tool';
 import { computeAnalyticsFromRealData } from '@/components/dashboard/telemetry-data';
 
 type HealthStatusFilter = 'ALL' | 'UP' | 'DEGRADED' | 'DOWN';
@@ -633,6 +635,13 @@ export default function AnalyticsPage() {
               </table>
             </div>
           ),
+      },
+      {
+        id: 'telemetry-export',
+        title: 'Export Telemetry (CSV)',
+        icon: <HugeiconsIcon icon={Download01Icon} size={15} strokeWidth={2} />,
+        spanClassName: 'col-span-12',
+        renderBody: () => <TelemetryExportTool />,
       },
     ];
   }, [

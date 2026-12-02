@@ -4,6 +4,12 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from '
 import { logger } from '../../lib/logger.js';
 import { tracer } from '../../lib/tracer.js';
 import { extractTenantId, jsonResponse, errorResponse } from '../../lib/api-response.js';
+import {
+  QueryValidationError,
+  buildPrefixedRangeQuery,
+  encodeCursor,
+  parseTelemetryQuery,
+} from '../../lib/pagination.js';
 
 const ddbClient = tracer.captureAWSv3Client(new DynamoDBClient({}));
 const docClient = DynamoDBDocumentClient.from(ddbClient);
@@ -15,19 +21,25 @@ export const handler = async (
 ): Promise<APIGatewayProxyStructuredResultV2> => {
   try {
     const tenantId = extractTenantId(event);
-    const limitQuery = event.queryStringParameters?.limit;
-    const limit = limitQuery ? Math.min(Math.max(parseInt(limitQuery, 10) || 100, 1), 200) : 100;
+    const tenantPk = `TENANT#${tenantId}`;
+    const { limit, from, to, exclusiveStartKey } = parseTelemetryQuery(
+      event.queryStringParameters,
+      {
+        defaultLimit: 200,
+        expectedPk: tenantPk,
+        expectedSkPrefix: 'ALERT#',
+      }
+    );
 
+    const range = buildPrefixedRangeQuery(tenantPk, 'ALERT#', from, to);
     const result = await docClient.send(
       new QueryCommand({
         TableName: TABLE_NAME,
-        KeyConditionExpression: 'PK = :pk AND begins_with(SK, :skPrefix)',
-        ExpressionAttributeValues: {
-          ':pk': `TENANT#${tenantId}`,
-          ':skPrefix': 'ALERT#',
-        },
+        KeyConditionExpression: range.KeyConditionExpression,
+        ExpressionAttributeValues: range.ExpressionAttributeValues,
         ScanIndexForward: false,
         Limit: limit,
+        ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {}),
       })
     );
 
@@ -39,13 +51,19 @@ export const handler = async (
       return alertLog;
     });
 
+    const nextCursor = encodeCursor(result.LastEvaluatedKey);
+
     logger.info('Listed tenant alert delivery logs', { tenantId, count: alerts.length });
 
     return jsonResponse(200, {
       alerts,
       count: alerts.length,
+      ...(nextCursor ? { nextCursor } : {}),
     });
   } catch (err: unknown) {
+    if (err instanceof QueryValidationError) {
+      return errorResponse(err.statusCode, err.message);
+    }
     logger.error('Error listing alert delivery logs', { err });
     const message = err instanceof Error ? err.message : 'Internal server error';
     return errorResponse(500, message);

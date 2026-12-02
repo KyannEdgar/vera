@@ -3,9 +3,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { ArrowLeft01Icon, ArrowRight01Icon, Search01Icon } from '@hugeicons/core-free-icons';
+import {
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
+  Download01Icon,
+  Search01Icon,
+} from '@hugeicons/core-free-icons';
 import { useDashboard } from './dashboard-context';
 import { FilterPillGroup } from './filter-controls';
+import { TelemetryExportModal } from './telemetry-export-tool';
 
 type OutcomeFilter = 'ALL' | 'UP' | 'SLOW' | 'DOWN';
 
@@ -14,6 +20,7 @@ export function CheckLogTool({ isMaximized = false }: { isMaximized?: boolean })
   const [page, setPage] = useState(1);
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [exportOpen, setExportOpen] = useState(false);
   const tbodyRef = useRef<HTMLTableSectionElement>(null);
   const firstMountRef = useRef(true);
 
@@ -131,27 +138,45 @@ export function CheckLogTool({ isMaximized = false }: { isMaximized?: boolean })
           ]}
         />
 
-        <div className="relative flex-1 min-w-[200px] max-w-xs">
-          <HugeiconsIcon
-            icon={Search01Icon}
-            size={13}
-            strokeWidth={2}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400"
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter HTTP code or error..."
-            aria-label="Filter check log by HTTP code or error text"
-            className={`w-full rounded-xl border pl-8 pr-3 py-1.5 font-satoshi text-xs font-medium text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-purple-400 ${
-              surfaceMode === 'glass'
-                ? 'bg-white/[0.08] backdrop-blur-md border-white/20'
-                : 'bg-[#0d0c11] border-white/10'
-            }`}
-          />
+        <div className="flex flex-wrap items-center gap-2 flex-1 justify-end min-w-[220px]">
+          <div className="relative flex-1 min-w-[180px] max-w-xs">
+            <HugeiconsIcon
+              icon={Search01Icon}
+              size={13}
+              strokeWidth={2}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400"
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter HTTP code or error..."
+              aria-label="Filter check log by HTTP code or error text"
+              className={`w-full rounded-xl border pl-8 pr-3 py-1.5 font-satoshi text-xs font-medium text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-purple-400 ${
+                surfaceMode === 'glass'
+                  ? 'bg-white/[0.08] backdrop-blur-md border-white/20'
+                  : 'bg-[#0d0c11] border-white/10'
+              }`}
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setExportOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#7536DF]/20 hover:bg-[#7536DF]/35 border border-[#7536DF]/50 text-purple-100 font-satoshi text-xs font-bold transition-colors cursor-pointer shrink-0"
+          >
+            <HugeiconsIcon icon={Download01Icon} size={13} strokeWidth={2.2} />
+            <span>Export CSV</span>
+          </button>
         </div>
       </div>
+
+      <TelemetryExportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        initialDataset="checks"
+        initialMonitorId={selectedMonitor.id}
+      />
 
       {filteredLogs.length === 0 ? (
         <div className="h-[160px] rounded-xl bg-black/35 border border-dashed border-white/15 flex flex-col items-center justify-center gap-1.5 text-center px-4">

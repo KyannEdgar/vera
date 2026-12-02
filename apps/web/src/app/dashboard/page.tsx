@@ -8,6 +8,7 @@ import {
   Analytics01Icon,
   ChartLineData01Icon,
   Clock01Icon,
+  Download01Icon,
   Pulse01Icon,
   ServerStack01Icon,
   Shield01Icon,
@@ -29,6 +30,7 @@ import { CheckLogTool } from '@/components/dashboard/check-log-tool';
 import { TimingBreakdownTool } from '@/components/dashboard/timing-breakdown-tool';
 import { TlsHealthTool } from '@/components/dashboard/tls-health-tool';
 import { HttpStatusTool } from '@/components/dashboard/http-status-tool';
+import { TelemetryExportTool } from '@/components/dashboard/telemetry-export-tool';
 
 export default function DashboardPage() {
   const { monitors, selectedMonitorId, hiddenTools, surfaceMode, openCreateModal, isLoadingData } =
@@ -49,7 +51,7 @@ export default function DashboardPage() {
       },
       {
         id: 'uptime-heatmap',
-        title: '90-Day Uptime',
+        title: '30-Day Uptime',
         icon: <HugeiconsIcon icon={Activity01Icon} size={15} strokeWidth={2} />,
         spanClassName: chartHidden ? 'col-span-12' : 'col-span-12 lg:col-span-5',
         renderBody: (isMaximized) => (
@@ -84,8 +86,20 @@ export default function DashboardPage() {
         spanClassName: 'col-span-12',
         renderBody: (isMaximized) => <CheckLogTool isMaximized={isMaximized} />,
       },
+      {
+        id: 'telemetry-export',
+        title: 'Export Telemetry (CSV)',
+        icon: <HugeiconsIcon icon={Download01Icon} size={15} strokeWidth={2} />,
+        spanClassName: 'col-span-12',
+        renderBody: () => (
+          <TelemetryExportTool
+            initialDataset="checks"
+            initialMonitorId={selectedMonitorId || 'ALL'}
+          />
+        ),
+      },
     ];
-  }, [hiddenTools]);
+  }, [hiddenTools, selectedMonitorId]);
 
   if (isLoadingData) {
     return (
@@ -115,7 +129,7 @@ export default function DashboardPage() {
               No endpoints monitored yet
             </h1>
             <p className="font-satoshi text-sm font-medium text-zinc-300 max-w-md leading-relaxed">
-              Create your first probe to start tracking p50/p95 latency, 90-day uptime history, TLS certificates, and live failure logs.
+              Create your first probe to start tracking p50/p95 latency, 30-day uptime history, TLS certificates, and live failure logs.
             </p>
             <button
               type="button"
