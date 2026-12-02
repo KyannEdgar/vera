@@ -131,6 +131,8 @@ body {
 
 .vera-glass-dock-icons {
   overflow: visible !important;
+  flex-wrap: nowrap !important;
+  max-width: 100%;
 }
 
 /* Override global select-none when copying telemetry diagnostics inside dashboard */
