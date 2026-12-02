@@ -203,8 +203,8 @@ export function TelemetryExportTool({
         />
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end rounded-xl bg-black/35 border border-white/10 p-3.5">
-        <label className="space-y-1.5 block">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 items-end rounded-xl bg-black/35 border border-white/10 p-3.5">
+        <label className="space-y-1.5 block min-w-0 w-full">
           <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-300">
             <HugeiconsIcon icon={Calendar01Icon} size={13} strokeWidth={2} />
             <span>From Date</span>
@@ -220,11 +220,11 @@ export function TelemetryExportTool({
               setStatusMessage(null);
               setErrorMessage(null);
             }}
-            className={`w-full rounded-xl border px-3 py-2 font-mono text-xs font-semibold outline-none focus:border-[#7536DF] ${inputSurface}`}
+            className={`block w-full min-w-0 max-w-full box-border appearance-none [color-scheme:dark] rounded-xl border px-3 py-2 font-mono text-xs font-semibold outline-none focus:border-[#7536DF] ${inputSurface}`}
           />
         </label>
 
-        <label className="space-y-1.5 block">
+        <label className="space-y-1.5 block min-w-0 w-full">
           <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-300">
             <HugeiconsIcon icon={Calendar01Icon} size={13} strokeWidth={2} />
             <span>To Date</span>
@@ -240,7 +240,7 @@ export function TelemetryExportTool({
               setStatusMessage(null);
               setErrorMessage(null);
             }}
-            className={`w-full rounded-xl border px-3 py-2 font-mono text-xs font-semibold outline-none focus:border-[#7536DF] ${inputSurface}`}
+            className={`block w-full min-w-0 max-w-full box-border appearance-none [color-scheme:dark] rounded-xl border px-3 py-2 font-mono text-xs font-semibold outline-none focus:border-[#7536DF] ${inputSurface}`}
           />
         </label>
 
@@ -248,7 +248,7 @@ export function TelemetryExportTool({
           type="button"
           disabled={isExporting || monitors.length === 0}
           onClick={() => void handleExport()}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#7536DF] hover:bg-[#6528cf] disabled:opacity-45 px-4 py-2.5 font-satoshi text-xs font-extrabold text-white shadow-lg shadow-[#7536DF]/25 transition-all cursor-pointer disabled:cursor-not-allowed"
+          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#7536DF] hover:bg-[#6528cf] disabled:opacity-45 px-4 py-2.5 font-satoshi text-xs font-extrabold text-white shadow-lg shadow-[#7536DF]/25 transition-all cursor-pointer disabled:cursor-not-allowed"
         >
           <HugeiconsIcon icon={Download01Icon} size={15} strokeWidth={2.2} />
           <span>{isExporting ? 'Fetching Full Range...' : 'Export CSV'}</span>
