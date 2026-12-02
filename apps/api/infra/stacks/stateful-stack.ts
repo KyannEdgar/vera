@@ -91,11 +91,19 @@ export class StatefulStack extends cdk.Stack {
       cognito.UserPoolClientIdentityProvider.COGNITO,
     ];
 
-    if (config.googleClientId && config.googleClientSecret) {
+    if (config.googleOAuthSecretName) {
+      const clientId =
+        config.googleClientId ||
+        cdk.SecretValue.secretsManager(config.googleOAuthSecretName, {
+          jsonField: 'clientId',
+        }).unsafeUnwrap();
+
       this.googleIdp = new cognito.UserPoolIdentityProviderGoogle(this, 'GoogleIdP', {
         userPool: this.userPool,
-        clientId: config.googleClientId,
-        clientSecretValue: cdk.SecretValue.unsafePlainText(config.googleClientSecret),
+        clientId,
+        clientSecretValue: cdk.SecretValue.secretsManager(config.googleOAuthSecretName, {
+          jsonField: 'clientSecret',
+        }),
         scopes: ['profile', 'email', 'openid'],
         attributeMapping: {
           email: cognito.ProviderAttribute.GOOGLE_EMAIL,

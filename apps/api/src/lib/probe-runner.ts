@@ -7,7 +7,12 @@ import {
 } from '@aws-sdk/lib-dynamodb';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { randomUUID } from 'node:crypto';
-import type { AlertEvent, CheckLogRecord, MonitorStatus } from '@vera/shared';
+import {
+  DB_TTL_RETENTION_DAYS,
+  type AlertEvent,
+  type CheckLogRecord,
+  type MonitorStatus,
+} from '@vera/shared';
 import { executeHttpProbe } from './http-probe.js';
 import { logger } from './logger.js';
 import { tracer } from './tracer.js';
@@ -159,7 +164,7 @@ export async function runMonitorProbe(
   let nextMonitorStatus: MonitorStatus = 'UP';
   let alertType: AlertEvent['type'] | null = null;
   let nextActiveIncidentId: string | null | undefined = activeIncidentId;
-  const ttl = Math.floor(Date.now() / 1000) + 30 * 86400;
+  const ttl = Math.floor(Date.now() / 1000) + DB_TTL_RETENTION_DAYS * 86400;
 
   if (probeStatus === 'DOWN') {
     nextConsecutiveFailures = prevConsecutiveFailures + 1;

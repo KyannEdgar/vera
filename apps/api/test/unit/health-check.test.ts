@@ -101,6 +101,10 @@ describe('health-check consecutive failure threshold & alert recipients', () => 
     expect(payload.type).toBe('OUTAGE_DETECTED');
     expect(payload.recipientEmails).toEqual(['owner@acme.dev']);
     expect(payload.consecutiveFailures).toBe(2);
+
+    const expectedTtl = Math.floor(Date.now() / 1000) + 60 * 86400;
+    expect(first.checkRecord.ttl).toBeGreaterThanOrEqual(expectedTtl - 10);
+    expect(first.checkRecord.ttl).toBeLessThanOrEqual(expectedTtl + 10);
   });
 
   it('suppresses email alert when alertEnabled is false while still marking monitor DOWN', async () => {

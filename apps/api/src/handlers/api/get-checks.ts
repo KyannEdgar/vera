@@ -28,7 +28,7 @@ export const handler = async (
     }
 
     const monitorPk = `MONITOR#${monitorId}`;
-    const { limit, from, to, exclusiveStartKey } = parseTelemetryQuery(
+    const { limit, from, to, emptyWindow, exclusiveStartKey } = parseTelemetryQuery(
       event.queryStringParameters,
       {
         defaultLimit: 200,
@@ -50,6 +50,14 @@ export const handler = async (
 
     if (!monitorResult.Item) {
       return errorResponse(404, `Monitor with ID ${monitorId} not found`);
+    }
+
+    if (emptyWindow) {
+      return jsonResponse(200, {
+        monitorId,
+        checks: [],
+        count: 0,
+      });
     }
 
     // 2. Query check logs for this monitor (sorted descending by timestamp)

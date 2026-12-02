@@ -22,7 +22,7 @@ export const handler = async (
   try {
     const tenantId = extractTenantId(event);
     const tenantPk = `TENANT#${tenantId}`;
-    const { limit, from, to, exclusiveStartKey } = parseTelemetryQuery(
+    const { limit, from, to, emptyWindow, exclusiveStartKey } = parseTelemetryQuery(
       event.queryStringParameters,
       {
         defaultLimit: 200,
@@ -30,6 +30,13 @@ export const handler = async (
         expectedSkPrefix: 'ALERT#',
       }
     );
+
+    if (emptyWindow) {
+      return jsonResponse(200, {
+        alerts: [],
+        count: 0,
+      });
+    }
 
     const range = buildPrefixedRangeQuery(tenantPk, 'ALERT#', from, to);
     const result = await docClient.send(

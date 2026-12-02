@@ -4,7 +4,7 @@ import { SESClient, SendEmailCommand } from '@aws-sdk/client-ses';
 import { logger } from '../../lib/logger.js';
 import { tracer } from '../../lib/tracer.js';
 import type { SQSEvent, SQSBatchResponse, SQSBatchItemFailure } from 'aws-lambda';
-import type { AlertEvent } from '@vera/shared';
+import { DB_TTL_RETENTION_DAYS, type AlertEvent } from '@vera/shared';
 
 const sesClient = tracer.captureAWSv3Client(new SESClient({}));
 const ddbClient = tracer.captureAWSv3Client(new DynamoDBClient({}));
@@ -24,7 +24,7 @@ async function persistAlertDeliveryLog(
 ): Promise<void> {
   if (!tableName) return;
   const nowIso = new Date().toISOString();
-  const ttl = Math.floor(Date.now() / 1000) + 30 * 86400;
+  const ttl = Math.floor(Date.now() / 1000) + DB_TTL_RETENTION_DAYS * 86400;
 
   try {
     await docClient.send(

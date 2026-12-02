@@ -10,7 +10,7 @@ export interface StageConfig {
   sendRealEmails?: boolean;
   dashboardUrl?: string;
   googleClientId?: string;
-  googleClientSecret?: string;
+  googleOAuthSecretName?: string;
   callbackUrls: string[];
   logoutUrls: string[];
 }
@@ -49,10 +49,11 @@ export const getStageConfig = (app: cdk.App): StageConfig => {
     process.env.GOOGLE_CLIENT_ID ||
     envFile.GOOGLE_CLIENT_ID ||
     (app.node.tryGetContext('googleClientId') as string | undefined);
-  const googleClientSecret =
-    process.env.GOOGLE_CLIENT_SECRET ||
-    envFile.GOOGLE_CLIENT_SECRET ||
-    (app.node.tryGetContext('googleClientSecret') as string | undefined);
+  const googleOAuthSecretName =
+    process.env.GOOGLE_OAUTH_SECRET_NAME ||
+    envFile.GOOGLE_OAUTH_SECRET_NAME ||
+    (app.node.tryGetContext('googleOAuthSecretName') as string | undefined) ||
+    (googleClientId ? `vera/${stage}/google-oauth` : undefined);
 
   const rawSendReal = process.env.SEND_REAL_EMAILS ?? envFile.SEND_REAL_EMAILS;
   const sendRealEmails = rawSendReal !== 'false';
@@ -67,7 +68,7 @@ export const getStageConfig = (app: cdk.App): StageConfig => {
       sendRealEmails: true,
       dashboardUrl: process.env.DASHBOARD_URL || envFile.DASHBOARD_URL || 'https://vera.dev',
       googleClientId,
-      googleClientSecret,
+      googleOAuthSecretName,
       callbackUrls: [
         'https://vera.dev/auth/callback',
         'https://vera.dev/api/auth/callback/cognito',
@@ -91,7 +92,7 @@ export const getStageConfig = (app: cdk.App): StageConfig => {
     sendRealEmails,
     dashboardUrl: process.env.DASHBOARD_URL || envFile.DASHBOARD_URL || 'http://localhost:3000',
     googleClientId,
-    googleClientSecret,
+    googleOAuthSecretName,
     callbackUrls: [
       'http://localhost:3000/auth/callback',
       'http://localhost:3000/api/auth/callback/cognito',
