@@ -27,8 +27,18 @@ export function DashboardDock() {
 
   const [isLogoutOpen, setIsLogoutOpen] = useState(false);
   const [closingLogout, setClosingLogout] = useState(false);
+  const [isCompactViewport, setIsCompactViewport] = useState(false);
   const backdropRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const sync = () => setIsCompactViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   useIsomorphicLayoutEffect(() => {
     if (!isLogoutOpen) return;
@@ -196,9 +206,9 @@ export function DashboardDock() {
       <>
         <nav
           aria-label="Dashboard Navigation Dock"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50"
+          className="fixed bottom-4 sm:bottom-5 inset-x-0 z-50 flex justify-center px-3 pointer-events-none"
         >
-          <div className="relative px-4 py-2.5 rounded-3xl">
+          <div className="relative pointer-events-auto max-w-full px-3 py-2 sm:px-4 sm:py-2.5 rounded-3xl">
             <GlassSurface
               width="100%"
               height="100%"
@@ -238,8 +248,8 @@ export function DashboardDock() {
                   },
                 ]}
                 columns={5}
-                size={46}
-                gap={14}
+                size={isCompactViewport ? 38 : 46}
+                gap={isCompactViewport ? 8 : 14}
                 roundness={0.55}
                 plate="offset"
                 hover="lift"
@@ -275,11 +285,11 @@ export function DashboardDock() {
         className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50"
         position="bottom"
         theme="dark"
-        baseItemSize={48}
-        magnification={64}
+        baseItemSize={isCompactViewport ? 40 : 48}
+        magnification={isCompactViewport ? 48 : 64}
         distance={170}
-        panelHeight={66}
-        gap={12}
+        panelHeight={isCompactViewport ? 56 : 66}
+        gap={isCompactViewport ? 8 : 12}
         roundness={0.55}
         bounce
         showLabels
