@@ -1,6 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import { Template, Match } from 'aws-cdk-lib/assertions';
-import { describe, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { StatefulStack } from '../../infra/stacks/stateful-stack.js';
 
 describe('StatefulStack IaC Unit Tests', () => {
@@ -58,7 +58,7 @@ describe('StatefulStack IaC Unit Tests', () => {
     });
   });
 
-  it('provisions Google Identity Provider when credentials provided', () => {
+  it('provisions Google Identity Provider using AWS Secrets Manager without plaintext secrets', () => {
     const googleApp = new cdk.App();
     const googleStack = new StatefulStack(googleApp, 'TestGoogleStatefulStack', {
       config: {
@@ -67,7 +67,7 @@ describe('StatefulStack IaC Unit Tests', () => {
         pointInTimeRecovery: false,
         alertFromEmail: 'test@vera.dev',
         googleClientId: 'mock-google-client-id.apps.googleusercontent.com',
-        googleClientSecret: 'mock-google-secret',
+        googleOAuthSecretName: 'vera/dev/google-oauth',
         callbackUrls: ['http://localhost:3000/api/auth/callback/cognito'],
         logoutUrls: ['http://localhost:3000'],
       },
@@ -77,6 +77,13 @@ describe('StatefulStack IaC Unit Tests', () => {
     googleTemplate.hasResourceProperties('AWS::Cognito::UserPoolIdentityProvider', {
       ProviderName: 'Google',
       ProviderType: 'Google',
+      ProviderDetails: Match.objectLike({
+        client_id: 'mock-google-client-id.apps.googleusercontent.com',
+        client_secret: Match.stringLikeRegexp(
+          '\\{\\{resolve:secretsmanager:vera/dev/google-oauth:SecretString:clientSecret.*\\}\\}'
+        ),
+      }),
     });
+    expect(JSON.stringify(googleTemplate.toJSON())).not.toContain('mock-google-secret');
   });
 });

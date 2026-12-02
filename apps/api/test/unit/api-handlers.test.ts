@@ -424,10 +424,12 @@ describe('Monitor API CRUD Handlers', () => {
         LastEvaluatedKey: lastKey,
       });
 
+      const tenDaysAgo = new Date(Date.now() - 10 * 86400_000).toISOString();
+      const nowIso = new Date().toISOString();
       const event = createEvent('GET', '/v1/monitors/mon-1/checks', undefined, { monitorId: 'mon-1' }, {
         limit: '500',
-        from: '2026-11-01T00:00:00.000Z',
-        to: '2026-11-30T23:59:59.000Z',
+        from: tenDaysAgo,
+        to: nowIso,
       });
       const response = await getChecksHandler(event);
       expect(response.statusCode).toBe(200);
@@ -437,7 +439,7 @@ describe('Monitor API CRUD Handlers', () => {
       const queryCall = ddbMock.commandCalls(QueryCommand)[0].args[0].input;
       expect(queryCall.Limit).toBe(500);
       expect(queryCall.KeyConditionExpression).toBe('PK = :pk AND SK BETWEEN :skFrom AND :skTo');
-      expect(queryCall.ExpressionAttributeValues?.[':skFrom']).toBe('CHECK#2026-11-01T00:00:00.000Z');
+      expect(queryCall.ExpressionAttributeValues?.[':skFrom']).toBe(`CHECK#${tenDaysAgo}`);
 
       const page2 = await getChecksHandler(
         createEvent('GET', '/v1/monitors/mon-1/checks', undefined, { monitorId: 'mon-1' }, {
@@ -465,6 +467,41 @@ describe('Monitor API CRUD Handlers', () => {
         })
       );
       expect(resBadRange.statusCode).toBe(400);
+    });
+
+    it('clamps user-facing queries to the last 30 days and returns empty when window is older than 30 days', async () => {
+      ddbMock.on(GetCommand).resolves({
+        Item: { PK: `TENANT#${tenantId}`, SK: 'MONITOR#mon-1', monitorId: 'mon-1' },
+      });
+      ddbMock.on(QueryCommand).resolves({ Items: [] });
+
+      const fortyFiveDaysAgo = new Date(Date.now() - 45 * 86400_000).toISOString();
+      const fortyDaysAgo = new Date(Date.now() - 40 * 86400_000).toISOString();
+      const thirtyDaysAgoMs = Date.now() - 30 * 86400_000;
+
+      // 1. Requesting from 45 days ago clamps lower bound to ~30 days ago
+      const clampedRes = await getChecksHandler(
+        createEvent('GET', '/v1/monitors/mon-1/checks', undefined, { monitorId: 'mon-1' }, {
+          from: fortyFiveDaysAgo,
+        })
+      );
+      expect(clampedRes.statusCode).toBe(200);
+      const querySkFrom = String(
+        ddbMock.commandCalls(QueryCommand)[0].args[0].input.ExpressionAttributeValues?.[':skFrom']
+      ).replace('CHECK#', '');
+      expect(Date.parse(querySkFrom)).toBeGreaterThanOrEqual(thirtyDaysAgoMs - 5000);
+
+      // 2. Requesting entirely before 30 days returns empty immediately without querying checks
+      const preQueryCount = ddbMock.commandCalls(QueryCommand).length;
+      const oldRes = await getChecksHandler(
+        createEvent('GET', '/v1/monitors/mon-1/checks', undefined, { monitorId: 'mon-1' }, {
+          from: fortyFiveDaysAgo,
+          to: fortyDaysAgo,
+        })
+      );
+      expect(oldRes.statusCode).toBe(200);
+      expect(JSON.parse(oldRes.body!).count).toBe(0);
+      expect(ddbMock.commandCalls(QueryCommand).length).toBe(preQueryCount);
     });
   });
 
@@ -632,14 +669,16 @@ describe('Monitor API CRUD Handlers', () => {
     });
 
     it('supports from/to date range and nextCursor across incidents and alerts', async () => {
+      const tenDaysAgo = new Date(Date.now() - 10 * 86400_000).toISOString();
+      const nowIso = new Date().toISOString();
       const incLastKey = { PK: `TENANT#${tenantId}`, SK: 'INCIDENT#INC-9' };
       ddbMock.on(QueryCommand).resolves({ Items: [], LastEvaluatedKey: incLastKey });
 
       const incRes = await listIncidentsHandler(
         createEvent('GET', '/incidents', undefined, undefined, {
           limit: '400',
-          from: '2026-11-01T00:00:00.000Z',
-          to: '2026-11-30T23:59:59.000Z',
+          from: tenDaysAgo,
+          to: nowIso,
         })
       );
       expect(incRes.statusCode).toBe(200);
@@ -655,8 +694,8 @@ describe('Monitor API CRUD Handlers', () => {
       const alertRes = await listAlertsHandler(
         createEvent('GET', '/alerts', undefined, undefined, {
           limit: '1500',
-          from: '2026-11-01T00:00:00.000Z',
-          to: '2026-11-30T23:59:59.000Z',
+          from: tenDaysAgo,
+          to: nowIso,
         })
       );
       expect(alertRes.statusCode).toBe(200);

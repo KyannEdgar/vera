@@ -1,4 +1,4 @@
-import { MAX_TELEMETRY_PAGE_SIZE } from '@vera/shared';
+import { MAX_TELEMETRY_PAGE_SIZE, USER_VISIBLE_RETENTION_DAYS } from '@vera/shared';
 
 export class QueryValidationError extends Error {
   readonly statusCode = 400;
@@ -13,6 +13,7 @@ export interface ParsedTelemetryQuery {
   limit: number;
   from?: string;
   to?: string;
+  emptyWindow: boolean;
   exclusiveStartKey?: Record<string, unknown>;
 }
 
@@ -21,6 +22,7 @@ interface ParseOptions {
   maxLimit?: number;
   expectedPk: string;
   expectedSkPrefix: string;
+  clampToUserRetention?: boolean;
 }
 
 function parseOptionalIsoDate(raw: string | undefined, paramName: 'from' | 'to'): string | undefined {
@@ -47,10 +49,21 @@ export function parseTelemetryQuery(
     limit = Math.min(parsedLimit, maxLimit);
   }
 
-  const from = parseOptionalIsoDate(query?.from, 'from');
+  let from = parseOptionalIsoDate(query?.from, 'from');
   const to = parseOptionalIsoDate(query?.to, 'to');
   if (from && to && Date.parse(from) > Date.parse(to)) {
     throw new QueryValidationError('"from" timestamp must be earlier than or equal to "to"');
+  }
+
+  let emptyWindow = false;
+  if (options.clampToUserRetention ?? true) {
+    const minFromMs = Date.now() - USER_VISIBLE_RETENTION_DAYS * 86400_000;
+    const minFromIso = new Date(minFromMs).toISOString();
+    if (to && Date.parse(to) < minFromMs) {
+      emptyWindow = true;
+    } else if (!from || Date.parse(from) < minFromMs) {
+      from = minFromIso;
+    }
   }
 
   let exclusiveStartKey: Record<string, unknown> | undefined;
@@ -76,7 +89,7 @@ export function parseTelemetryQuery(
     }
   }
 
-  return { limit, from, to, exclusiveStartKey };
+  return { limit, from, to, emptyWindow, exclusiveStartKey };
 }
 
 export function encodeCursor(

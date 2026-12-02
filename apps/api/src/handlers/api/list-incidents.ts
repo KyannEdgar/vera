@@ -21,7 +21,7 @@ export const handler = async (
   try {
     const tenantId = extractTenantId(event);
     const tenantPk = `TENANT#${tenantId}`;
-    const { limit, from, to, exclusiveStartKey } = parseTelemetryQuery(
+    const { limit, from, to, emptyWindow, exclusiveStartKey } = parseTelemetryQuery(
       event.queryStringParameters,
       {
         defaultLimit: 200,
@@ -29,6 +29,13 @@ export const handler = async (
         expectedSkPrefix: 'INCIDENT#',
       }
     );
+
+    if (emptyWindow) {
+      return jsonResponse(200, {
+        incidents: [],
+        count: 0,
+      });
+    }
 
     // Incident SKs are UUID-keyed (not timestamp-prefixed), so range filtering uses startedAt.
     const exprValues: Record<string, unknown> = {
