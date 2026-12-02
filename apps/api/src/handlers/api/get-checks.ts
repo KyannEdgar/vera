@@ -4,6 +4,12 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from '
 import { logger } from '../../lib/logger.js';
 import { tracer } from '../../lib/tracer.js';
 import { extractTenantId, jsonResponse, errorResponse } from '../../lib/api-response.js';
+import {
+  QueryValidationError,
+  buildPrefixedRangeQuery,
+  encodeCursor,
+  parseTelemetryQuery,
+} from '../../lib/pagination.js';
 
 const ddbClient = tracer.captureAWSv3Client(new DynamoDBClient({}));
 const docClient = DynamoDBDocumentClient.from(ddbClient);
@@ -21,8 +27,15 @@ export const handler = async (
       return errorResponse(400, 'Missing monitorId path parameter');
     }
 
-    const limitQuery = event.queryStringParameters?.limit;
-    const limit = limitQuery ? Math.min(Math.max(parseInt(limitQuery, 10) || 50, 1), 100) : 50;
+    const monitorPk = `MONITOR#${monitorId}`;
+    const { limit, from, to, exclusiveStartKey } = parseTelemetryQuery(
+      event.queryStringParameters,
+      {
+        defaultLimit: 200,
+        expectedPk: monitorPk,
+        expectedSkPrefix: 'CHECK#',
+      }
+    );
 
     // 1. Verify tenant owns this monitor
     const monitorResult = await docClient.send(
@@ -40,30 +53,37 @@ export const handler = async (
     }
 
     // 2. Query check logs for this monitor (sorted descending by timestamp)
+    const range = buildPrefixedRangeQuery(monitorPk, 'CHECK#', from, to);
     const checkLogsResult = await docClient.send(
       new QueryCommand({
         TableName: TABLE_NAME,
-        KeyConditionExpression: 'PK = :pk AND begins_with(SK, :skPrefix)',
-        ExpressionAttributeValues: {
-          ':pk': `MONITOR#${monitorId}`,
-          ':skPrefix': 'CHECK#',
-        },
-        ScanIndexForward: false, // Newest checks first
+        KeyConditionExpression: range.KeyConditionExpression,
+        ExpressionAttributeValues: range.ExpressionAttributeValues,
+        ScanIndexForward: false,
         Limit: limit,
+        ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {}),
       })
     );
 
     const checks = (checkLogsResult.Items || []).map((item) => {
       const { PK, SK, ...check } = item;
+      void PK;
+      void SK;
       return check;
     });
+
+    const nextCursor = encodeCursor(checkLogsResult.LastEvaluatedKey);
 
     return jsonResponse(200, {
       monitorId,
       checks,
       count: checks.length,
+      ...(nextCursor ? { nextCursor } : {}),
     });
   } catch (err: unknown) {
+    if (err instanceof QueryValidationError) {
+      return errorResponse(err.statusCode, err.message);
+    }
     logger.error('Error fetching check logs', { err });
     const message = err instanceof Error ? err.message : 'Internal server error';
     return errorResponse(500, message);

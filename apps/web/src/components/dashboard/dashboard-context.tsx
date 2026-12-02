@@ -11,10 +11,12 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import {
+  CHECK_RETENTION_DAYS,
   PLAN_LIMITS,
   type AlertDeliveryRecord,
   type CheckLogRecord,
   type FailureThreshold,
+  type IncidentRecord,
   type PlanLimits,
   type PlanTier,
 } from '@vera/shared';
@@ -24,9 +26,9 @@ import {
   createMonitorApi,
   deleteMonitorApi,
   fetchAccount,
-  fetchAlerts,
-  fetchIncidents,
-  fetchMonitorChecks,
+  fetchAllAlerts,
+  fetchAllIncidents,
+  fetchAllMonitorChecks,
   fetchMonitors,
   hasApiBaseUrl,
   probeMonitorNowApi,
@@ -71,6 +73,7 @@ export const DEFAULT_TOOL_ORDERS: Record<DashboardSection, string[]> = {
     'tls-health',
     'http-status-dist',
     'check-log',
+    'telemetry-export',
   ],
   incidents: ['incident-timeline', 'root-cause-breakdown', 'alert-delivery-logs'],
   analytics: [
@@ -80,6 +83,7 @@ export const DEFAULT_TOOL_ORDERS: Record<DashboardSection, string[]> = {
     'phase-latency-bottleneck',
     'slowest-error-endpoints',
     'regional-edge-health',
+    'telemetry-export',
   ],
   settings: ['account-plan-quotas', 'appearance-surface-mode', 'tool-visibility-layout'],
 };
@@ -90,11 +94,12 @@ export const TELEMETRY_TOOL_CATALOG: Record<
 > = {
   monitors: [
     { id: 'latency-chart', title: 'Latency (p50 / p95)' },
-    { id: 'uptime-heatmap', title: '90-Day Uptime Heatmap' },
+    { id: 'uptime-heatmap', title: '30-Day Uptime' },
     { id: 'timing-breakdown', title: 'Timing Breakdown' },
     { id: 'tls-health', title: 'TLS & Certificate Health' },
     { id: 'http-status-dist', title: 'HTTP Status Distribution' },
     { id: 'check-log', title: 'Recent Check Log' },
+    { id: 'telemetry-export', title: 'Export Telemetry (CSV)' },
   ],
   incidents: [
     { id: 'incident-timeline', title: 'Active & Past Incident Timeline' },
@@ -108,6 +113,7 @@ export const TELEMETRY_TOOL_CATALOG: Record<
     { id: 'phase-latency-bottleneck', title: 'Phase Latency Bottleneck Breakdown' },
     { id: 'slowest-error-endpoints', title: 'Endpoint Speed & Health' },
     { id: 'regional-edge-health', title: 'Regional Telemetry' },
+    { id: 'telemetry-export', title: 'Export Telemetry (CSV)' },
   ],
 };
 
@@ -183,6 +189,7 @@ interface DashboardContextType {
   requestEmailVerification: (email?: string) => Promise<VerifyEmailActionResult>;
   refreshAccountVerification: () => Promise<void>;
   incidents: IncidentUiItem[];
+  rawIncidents: IncidentRecord[];
   rootCauseBreakdown: RootCauseSummary[];
   alerts: AlertDeliveryRecord[];
   activeIncidentCount: number;
@@ -337,17 +344,26 @@ function DashboardInnerProvider({ children }: { children: React.ReactNode }) {
     refetchIntervalInBackground: false,
   });
 
+  const retentionFromIso = useMemo(() => {
+    const hourMs = Math.floor(Date.now() / 3600_000) * 3600_000;
+    return new Date(hourMs - CHECK_RETENTION_DAYS * 86400_000).toISOString();
+  }, []);
+
   const incidentsQuery = useQuery({
-    queryKey: ['vera', 'incidents'],
-    queryFn: fetchIncidents,
+    queryKey: ['vera', 'incidents', retentionFromIso],
+    queryFn: async () => ({
+      incidents: await fetchAllIncidents({ from: retentionFromIso }),
+    }),
     enabled: queriesEnabled,
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   });
 
   const alertsQuery = useQuery({
-    queryKey: ['vera', 'alerts'],
-    queryFn: fetchAlerts,
+    queryKey: ['vera', 'alerts', retentionFromIso],
+    queryFn: async () => ({
+      alerts: await fetchAllAlerts({ from: retentionFromIso }),
+    }),
     enabled: queriesEnabled,
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
@@ -384,11 +400,14 @@ function DashboardInnerProvider({ children }: { children: React.ReactNode }) {
     [monitorsQuery.data]
   );
 
-  // Fetch recent real check logs across user monitors for charts & live analytics
+  // Fetch complete 30-day check history across active monitors via cursor pagination
   const monitorChecksQueries = useQueries({
     queries: monitorRecords.map((mon) => ({
-      queryKey: ['vera', 'checks', mon.monitorId],
-      queryFn: () => fetchMonitorChecks(mon.monitorId, 100),
+      queryKey: ['vera', 'checks', mon.monitorId, retentionFromIso],
+      queryFn: async () => ({
+        monitorId: mon.monitorId,
+        checks: await fetchAllMonitorChecks(mon.monitorId, { from: retentionFromIso }),
+      }),
       enabled: queriesEnabled,
       staleTime: 25_000,
       refetchInterval: 30_000,
@@ -773,6 +792,7 @@ function DashboardInnerProvider({ children }: { children: React.ReactNode }) {
         requestEmailVerification,
         refreshAccountVerification,
         incidents,
+        rawIncidents,
         rootCauseBreakdown,
         alerts,
         activeIncidentCount,

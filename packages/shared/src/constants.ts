@@ -7,4 +7,6 @@ export const MAX_TIMEOUT_MS = 30000;
 
 export const CHECK_RETENTION_DAYS = 30;
 
+export const MAX_TELEMETRY_PAGE_SIZE = 1000;
+
 export const MAX_FREE_TIER_MONITORS = 5;

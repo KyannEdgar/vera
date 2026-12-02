@@ -1,13 +1,14 @@
-import type {
-  AlertDeliveryRecord,
-  CheckLogRecord,
-  CreateMonitorInput,
-  IncidentRecord,
-  IncidentStatus,
-  MonitorRecord,
-  PlanLimits,
-  TenantProfile,
-  UpdateMonitorInput,
+import {
+  MAX_TELEMETRY_PAGE_SIZE,
+  type AlertDeliveryRecord,
+  type CheckLogRecord,
+  type CreateMonitorInput,
+  type IncidentRecord,
+  type IncidentStatus,
+  type MonitorRecord,
+  type PlanLimits,
+  type TenantProfile,
+  type UpdateMonitorInput,
 } from '@vera/shared';
 import { getAuthToken } from './auth';
 
@@ -56,10 +57,18 @@ export interface ListMonitorsResponse {
   count: number;
 }
 
+export interface TelemetryWindowQuery {
+  from?: string;
+  to?: string;
+  limit?: number;
+  cursor?: string;
+}
+
 export interface GetChecksResponse {
   monitorId: string;
   checks: CheckLogRecord[];
   count: number;
+  nextCursor?: string;
 }
 
 export interface ProbeNowResponse {
@@ -77,11 +86,13 @@ export interface ProbeNowResponse {
 export interface ListIncidentsResponse {
   incidents: IncidentRecord[];
   count: number;
+  nextCursor?: string;
 }
 
 export interface ListAlertsResponse {
   alerts: AlertDeliveryRecord[];
   count: number;
+  nextCursor?: string;
 }
 
 export function hasApiBaseUrl(): boolean {
@@ -143,10 +154,53 @@ export function fetchMonitors(): Promise<ListMonitorsResponse> {
   return apiRequest<ListMonitorsResponse>('/v1/monitors', { method: 'GET' });
 }
 
-export function fetchMonitorChecks(monitorId: string, limit = 50): Promise<GetChecksResponse> {
+function buildTelemetryQueryString(params?: TelemetryWindowQuery): string {
+  if (!params) return '';
+  const search = new URLSearchParams();
+  if (typeof params.limit === 'number') search.set('limit', String(params.limit));
+  if (params.from) search.set('from', params.from);
+  if (params.to) search.set('to', params.to);
+  if (params.cursor) search.set('cursor', params.cursor);
+  const qs = search.toString();
+  return qs ? `?${qs}` : '';
+}
+
+async function fetchAllCursorPages<R extends { nextCursor?: string }, Item>(
+  fetchPage: (cursor?: string) => Promise<R>,
+  pickItems: (res: R) => Item[],
+  maxPages = 50
+): Promise<Item[]> {
+  const all: Item[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < maxPages; page += 1) {
+    const res = await fetchPage(cursor);
+    all.push(...pickItems(res));
+    if (!res.nextCursor) break;
+    cursor = res.nextCursor;
+  }
+  return all;
+}
+
+export function fetchMonitorChecks(
+  monitorId: string,
+  options: number | TelemetryWindowQuery = 200
+): Promise<GetChecksResponse> {
+  const query: TelemetryWindowQuery =
+    typeof options === 'number' ? { limit: options } : options;
   return apiRequest<GetChecksResponse>(
-    `/v1/monitors/${encodeURIComponent(monitorId)}/checks?limit=${limit}`,
+    `/v1/monitors/${encodeURIComponent(monitorId)}/checks${buildTelemetryQueryString(query)}`,
     { method: 'GET' }
+  );
+}
+
+export function fetchAllMonitorChecks(
+  monitorId: string,
+  query: Omit<TelemetryWindowQuery, 'cursor'> = {}
+): Promise<CheckLogRecord[]> {
+  const limit = query.limit ?? MAX_TELEMETRY_PAGE_SIZE;
+  return fetchAllCursorPages(
+    (cursor) => fetchMonitorChecks(monitorId, { ...query, limit, cursor }),
+    (res) => res.checks
   );
 }
 
@@ -183,8 +237,21 @@ export function probeMonitorNowApi(monitorId: string): Promise<ProbeNowResponse>
   );
 }
 
-export function fetchIncidents(): Promise<ListIncidentsResponse> {
-  return apiRequest<ListIncidentsResponse>('/incidents', { method: 'GET' });
+export function fetchIncidents(query?: TelemetryWindowQuery): Promise<ListIncidentsResponse> {
+  return apiRequest<ListIncidentsResponse>(
+    `/incidents${buildTelemetryQueryString(query)}`,
+    { method: 'GET' }
+  );
+}
+
+export function fetchAllIncidents(
+  query: Omit<TelemetryWindowQuery, 'cursor'> = {}
+): Promise<IncidentRecord[]> {
+  const limit = query.limit ?? MAX_TELEMETRY_PAGE_SIZE;
+  return fetchAllCursorPages(
+    (cursor) => fetchIncidents({ ...query, limit, cursor }),
+    (res) => res.incidents
+  );
 }
 
 export function updateIncidentStatusApi(
@@ -200,6 +267,19 @@ export function updateIncidentStatusApi(
   );
 }
 
-export function fetchAlerts(): Promise<ListAlertsResponse> {
-  return apiRequest<ListAlertsResponse>('/alerts', { method: 'GET' });
+export function fetchAlerts(query?: TelemetryWindowQuery): Promise<ListAlertsResponse> {
+  return apiRequest<ListAlertsResponse>(
+    `/alerts${buildTelemetryQueryString(query)}`,
+    { method: 'GET' }
+  );
+}
+
+export function fetchAllAlerts(
+  query: Omit<TelemetryWindowQuery, 'cursor'> = {}
+): Promise<AlertDeliveryRecord[]> {
+  const limit = query.limit ?? MAX_TELEMETRY_PAGE_SIZE;
+  return fetchAllCursorPages(
+    (cursor) => fetchAlerts({ ...query, limit, cursor }),
+    (res) => res.alerts
+  );
 }

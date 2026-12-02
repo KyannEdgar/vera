@@ -1,12 +1,17 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { ArrowLeft01Icon, ArrowRight01Icon } from '@hugeicons/core-free-icons';
 import { useDashboard } from './dashboard-context';
 import { formatUtcStamp } from './telemetry-data';
+
+const SAMPLES_PAGE_SIZE = 50;
 
 export function TimingBreakdownTool({ isMaximized = false }: { isMaximized?: boolean }) {
   const { selectedMonitor, allChecksByMonitorId, inspectedCheck, setInspectedCheck } =
     useDashboard();
+  const [samplesPage, setSamplesPage] = useState(1);
 
   const monitorId = selectedMonitor?.id ?? '';
   const historicalChecks = useMemo(() => {
@@ -14,6 +19,10 @@ export function TimingBreakdownTool({ isMaximized = false }: { isMaximized?: boo
     const list = allChecksByMonitorId[monitorId] ?? [];
     return [...list].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
   }, [allChecksByMonitorId, monitorId]);
+
+  useEffect(() => {
+    setSamplesPage(1);
+  }, [monitorId, isMaximized]);
 
   if (!selectedMonitor) return null;
 
@@ -38,6 +47,14 @@ export function TimingBreakdownTool({ isMaximized = false }: { isMaximized?: boo
   const total = activeTiming
     ? Math.max(1, activeTiming.dnsMs + activeTiming.tcpMs + activeTiming.tlsMs + activeTiming.ttfbMs)
     : 0;
+
+  const totalSamplePages = Math.max(1, Math.ceil(historicalChecks.length / SAMPLES_PAGE_SIZE));
+  const safeSamplePage = Math.min(samplesPage, totalSamplePages);
+  const sampleStart = (safeSamplePage - 1) * SAMPLES_PAGE_SIZE;
+  const visibleHistoricalChecks = historicalChecks.slice(
+    sampleStart,
+    sampleStart + SAMPLES_PAGE_SIZE
+  );
 
   return (
     <div
@@ -129,9 +146,9 @@ export function TimingBreakdownTool({ isMaximized = false }: { isMaximized?: boo
 
       {isMaximized && (
         <div className="space-y-2 pt-2 border-t border-white/10">
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <h4 className="font-bold text-zinc-200 uppercase tracking-wider text-[11px]">
-              Historical Timing Samples ({historicalChecks.length})
+              Historical Timing Samples ({historicalChecks.length.toLocaleString()})
             </h4>
             <span className="text-zinc-400">Click any row to inspect & pin</span>
           </div>
@@ -140,101 +157,136 @@ export function TimingBreakdownTool({ isMaximized = false }: { isMaximized?: boo
               No historical checks available yet.
             </div>
           ) : (
-            <div className="overflow-x-auto max-h-[300px] overflow-y-auto rounded-xl border border-white/10 bg-black/35">
-              <table className="w-full text-left border-collapse font-mono text-xs tabular-nums">
-                <thead className="sticky top-0 bg-[#12101a] z-10">
-                  <tr className="border-b border-white/10 font-satoshi text-zinc-200 text-[11px] font-bold uppercase tracking-wider">
-                    <th className="py-2 px-3">Timestamp</th>
-                    <th className="py-2 px-3">Status</th>
-                    <th className="py-2 px-3">DNS</th>
-                    <th className="py-2 px-3">TCP</th>
-                    <th className="py-2 px-3">TLS</th>
-                    <th className="py-2 px-3">TTFB</th>
-                    <th className="py-2 px-3">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.06]">
-                  {historicalChecks.slice(0, 60).map((check) => {
-                    const formattedTs = formatUtcStamp(check.timestamp);
-                    const isRowSelected =
-                      isInspectingThisMonitor &&
-                      inspectedCheck.pinned &&
-                      ((inspectedCheck.checkId && inspectedCheck.checkId === check.checkId) ||
-                        inspectedCheck.isoTimestamp === check.timestamp);
-                    const rowTiming = check.timing ?? null;
-                    const phaseSum = rowTiming
-                      ? rowTiming.dnsMs + rowTiming.tcpMs + rowTiming.tlsMs + rowTiming.ttfbMs
-                      : check.latencyMs;
+            <>
+              <div className="overflow-x-auto max-h-[300px] overflow-y-auto rounded-xl border border-white/10 bg-black/35">
+                <table className="w-full text-left border-collapse font-mono text-xs tabular-nums">
+                  <thead className="sticky top-0 bg-[#12101a] z-10">
+                    <tr className="border-b border-white/10 font-satoshi text-zinc-200 text-[11px] font-bold uppercase tracking-wider">
+                      <th className="py-2 px-3">Timestamp</th>
+                      <th className="py-2 px-3">Status</th>
+                      <th className="py-2 px-3">DNS</th>
+                      <th className="py-2 px-3">TCP</th>
+                      <th className="py-2 px-3">TLS</th>
+                      <th className="py-2 px-3">TTFB</th>
+                      <th className="py-2 px-3">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.06]">
+                    {visibleHistoricalChecks.map((check) => {
+                      const formattedTs = formatUtcStamp(check.timestamp);
+                      const isRowSelected =
+                        isInspectingThisMonitor &&
+                        inspectedCheck.pinned &&
+                        ((inspectedCheck.checkId && inspectedCheck.checkId === check.checkId) ||
+                          inspectedCheck.isoTimestamp === check.timestamp);
+                      const rowTiming = check.timing ?? null;
+                      const phaseSum = rowTiming
+                        ? rowTiming.dnsMs + rowTiming.tcpMs + rowTiming.tlsMs + rowTiming.ttfbMs
+                        : check.latencyMs;
 
-                    return (
-                      <tr
-                        key={check.checkId}
-                        onClick={() => {
-                          if (isRowSelected) {
-                            setInspectedCheck(null);
-                            return;
-                          }
-                          setInspectedCheck({
-                            monitorId: selectedMonitor.id,
-                            checkId: check.checkId,
-                            timestamp: formattedTs,
-                            isoTimestamp: check.timestamp,
-                            status: check.status,
-                            statusCode: check.statusCode ?? null,
-                            latencyMs: check.latencyMs,
-                            timing: rowTiming,
-                            pinned: true,
-                          });
-                        }}
-                        className={`cursor-pointer transition-colors ${
-                          isRowSelected
-                            ? 'bg-cyan-500/15 hover:bg-cyan-500/20'
-                            : 'hover:bg-white/[0.05]'
-                        }`}
-                      >
-                        <td className="py-2 px-3 text-zinc-200 whitespace-nowrap">{formattedTs}</td>
-                        <td className="py-2 px-3 whitespace-nowrap">
-                          {(() => {
-                            const isSlow =
-                              check.status !== 'DOWN' &&
-                              check.latencyMs >= selectedMonitor.slowThresholdMs;
-                            const label = check.status === 'DOWN' ? 'DOWN' : isSlow ? 'SLOW' : check.status;
-                            const badgeCls =
-                              check.status === 'DOWN'
-                                ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
-                                : isSlow
-                                  ? 'bg-amber-500/20 border-amber-400/40 text-amber-300'
-                                  : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300';
-                            return (
-                              <span
-                                className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${badgeCls}`}
-                              >
-                                {label}
-                              </span>
-                            );
-                          })()}
-                        </td>
-                        <td className="py-2 px-3 text-cyan-300 whitespace-nowrap">
-                          {rowTiming ? `${rowTiming.dnsMs}ms` : '—'}
-                        </td>
-                        <td className="py-2 px-3 text-blue-300 whitespace-nowrap">
-                          {rowTiming ? `${rowTiming.tcpMs}ms` : '—'}
-                        </td>
-                        <td className="py-2 px-3 text-purple-300 whitespace-nowrap">
-                          {rowTiming ? `${rowTiming.tlsMs}ms` : '—'}
-                        </td>
-                        <td className="py-2 px-3 text-emerald-300 whitespace-nowrap">
-                          {rowTiming ? `${rowTiming.ttfbMs}ms` : '—'}
-                        </td>
-                        <td className="py-2 px-3 text-white font-bold whitespace-nowrap">
-                          {phaseSum}ms
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                      return (
+                        <tr
+                          key={check.checkId}
+                          onClick={() => {
+                            if (isRowSelected) {
+                              setInspectedCheck(null);
+                              return;
+                            }
+                            setInspectedCheck({
+                              monitorId: selectedMonitor.id,
+                              checkId: check.checkId,
+                              timestamp: formattedTs,
+                              isoTimestamp: check.timestamp,
+                              status: check.status,
+                              statusCode: check.statusCode ?? null,
+                              latencyMs: check.latencyMs,
+                              timing: rowTiming,
+                              pinned: true,
+                            });
+                          }}
+                          className={`cursor-pointer transition-colors ${
+                            isRowSelected
+                              ? 'bg-cyan-500/15 hover:bg-cyan-500/20'
+                              : 'hover:bg-white/[0.05]'
+                          }`}
+                        >
+                          <td className="py-2 px-3 text-zinc-200 whitespace-nowrap">{formattedTs}</td>
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            {(() => {
+                              const isSlow =
+                                check.status !== 'DOWN' &&
+                                check.latencyMs >= selectedMonitor.slowThresholdMs;
+                              const label = check.status === 'DOWN' ? 'DOWN' : isSlow ? 'SLOW' : check.status;
+                              const badgeCls =
+                                check.status === 'DOWN'
+                                  ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+                                  : isSlow
+                                    ? 'bg-amber-500/20 border-amber-400/40 text-amber-300'
+                                    : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300';
+                              return (
+                                <span
+                                  className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${badgeCls}`}
+                                >
+                                  {label}
+                                </span>
+                              );
+                            })()}
+                          </td>
+                          <td className="py-2 px-3 text-cyan-300 whitespace-nowrap">
+                            {rowTiming ? `${rowTiming.dnsMs}ms` : '—'}
+                          </td>
+                          <td className="py-2 px-3 text-blue-300 whitespace-nowrap">
+                            {rowTiming ? `${rowTiming.tcpMs}ms` : '—'}
+                          </td>
+                          <td className="py-2 px-3 text-purple-300 whitespace-nowrap">
+                            {rowTiming ? `${rowTiming.tlsMs}ms` : '—'}
+                          </td>
+                          <td className="py-2 px-3 text-emerald-300 whitespace-nowrap">
+                            {rowTiming ? `${rowTiming.ttfbMs}ms` : '—'}
+                          </td>
+                          <td className="py-2 px-3 text-white font-bold whitespace-nowrap">
+                            {phaseSum}ms
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {totalSamplePages > 1 && (
+                <div className="flex items-center justify-between text-xs text-zinc-300 pt-1">
+                  <span>
+                    Showing {sampleStart + 1}–
+                    {Math.min(sampleStart + SAMPLES_PAGE_SIZE, historicalChecks.length)} of{' '}
+                    {historicalChecks.length.toLocaleString()} samples
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={safeSamplePage <= 1}
+                      onClick={() => setSamplesPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-100 font-bold disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                    >
+                      <HugeiconsIcon icon={ArrowLeft01Icon} size={13} strokeWidth={2} />
+                      <span>Prev</span>
+                    </button>
+                    <span className="px-2 text-white font-bold">
+                      {safeSamplePage} / {totalSamplePages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeSamplePage >= totalSamplePages}
+                      onClick={() => setSamplesPage((p) => Math.min(totalSamplePages, p + 1))}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] border border-white/10 text-zinc-100 font-bold disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                    >
+                      <span>Next</span>
+                      <HugeiconsIcon icon={ArrowRight01Icon} size={13} strokeWidth={2} />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
       )}

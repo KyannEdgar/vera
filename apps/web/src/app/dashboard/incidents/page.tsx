@@ -7,11 +7,16 @@ import {
   Alert02Icon,
   AlertDiamondIcon,
   CheckmarkCircle02Icon,
+  Download01Icon,
   ServerStack01Icon,
 } from '@hugeicons/core-free-icons';
 import { useDashboard } from '@/components/dashboard/dashboard-context';
 import { SesVerificationBanner } from '@/components/dashboard/ses-verification-banner';
 import { FilterPillGroup, FilterSelect } from '@/components/dashboard/filter-controls';
+import {
+  TelemetryExportModal,
+  type ExportDataset,
+} from '@/components/dashboard/telemetry-export-tool';
 import {
   CustomizableBentoGrid,
   type DashboardBentoTool,
@@ -33,6 +38,10 @@ export default function IncidentsPage() {
   const [filter, setFilter] = useState<FilterMode>('ALL');
   const [alertStateFilter, setAlertStateFilter] = useState<AlertStateFilter>('ALL');
   const [alertMonitorFilter, setAlertMonitorFilter] = useState<string>('ALL');
+  const [exportConfig, setExportConfig] = useState<{
+    dataset: ExportDataset;
+    monitorId: string;
+  } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const firstMountRef = useRef(true);
 
@@ -106,12 +115,25 @@ export default function IncidentsPage() {
     const breakdownHidden = Boolean(hiddenTools['root-cause-breakdown']);
     const timelineHidden = Boolean(hiddenTools['incident-timeline']);
 
+    const exportBtnClass =
+      'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#7536DF]/20 hover:bg-[#7536DF]/35 border border-[#7536DF]/50 text-purple-100 font-satoshi text-[11px] font-bold transition-colors cursor-pointer';
+
     return [
       {
         id: 'incident-timeline',
         title: 'Active & Past Incident Timeline',
         icon: <HugeiconsIcon icon={Alert02Icon} size={15} strokeWidth={2} />,
         spanClassName: breakdownHidden ? 'col-span-12' : 'col-span-12 lg:col-span-8',
+        headerActions: (
+          <button
+            type="button"
+            onClick={() => setExportConfig({ dataset: 'incidents', monitorId: 'ALL' })}
+            className={exportBtnClass}
+          >
+            <HugeiconsIcon icon={Download01Icon} size={12} strokeWidth={2.2} />
+            <span>Export CSV</span>
+          </button>
+        ),
         renderBody: (isMaximized) =>
           filteredIncidents.length === 0 ? (
             <div
@@ -252,6 +274,18 @@ export default function IncidentsPage() {
         title: 'Alert Delivery Logs (SQS / SES)',
         icon: <HugeiconsIcon icon={ServerStack01Icon} size={15} strokeWidth={2} />,
         spanClassName: 'col-span-12',
+        headerActions: (
+          <button
+            type="button"
+            onClick={() =>
+              setExportConfig({ dataset: 'alerts', monitorId: alertMonitorFilter })
+            }
+            className={exportBtnClass}
+          >
+            <HugeiconsIcon icon={Download01Icon} size={12} strokeWidth={2.2} />
+            <span>Export CSV</span>
+          </button>
+        ),
         renderBody: (isMaximized) => (
           <div className="space-y-3">
             <SesVerificationBanner />
@@ -414,6 +448,13 @@ export default function IncidentsPage() {
             ))}
           </div>
         }
+      />
+
+      <TelemetryExportModal
+        open={exportConfig !== null}
+        onClose={() => setExportConfig(null)}
+        initialDataset={exportConfig?.dataset ?? 'incidents'}
+        initialMonitorId={exportConfig?.monitorId ?? 'ALL'}
       />
     </div>
   );
