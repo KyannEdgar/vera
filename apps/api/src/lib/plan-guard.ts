@@ -59,6 +59,9 @@ function normalizeProfileItem(
       typeof item.manualProbesResetDate === 'string' && item.manualProbesResetDate
         ? item.manualProbesResetDate
         : today,
+    ...(typeof item.monitorsCount === 'number' && item.monitorsCount >= 0
+      ? { monitorsCount: item.monitorsCount }
+      : {}),
     createdAt: typeof item.createdAt === 'string' ? item.createdAt : nowIso,
     updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : nowIso,
   };

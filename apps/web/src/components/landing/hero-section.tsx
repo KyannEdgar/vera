@@ -8,15 +8,16 @@ import DecryptedText from '@/components/DecryptedText';
 import { motion } from 'motion/react';
 import { ArrowRight } from 'lucide-react';
 import { scrollToSection } from '@/lib/scroll';
-import { getAuthToken, startGoogleSignIn } from '@/lib/auth';
+import { fetchAuthSession, startGoogleSignIn } from '@/lib/auth';
 import { useIsTouchOrMobile } from '@/lib/use-is-touch-or-mobile';
 
 export function HeroSection() {
   const router = useRouter();
   const isTouchOrMobile = useIsTouchOrMobile();
 
-  const handleDashboardClick = () => {
-    if (getAuthToken()) {
+  const handleDashboardClick = async () => {
+    const session = await fetchAuthSession();
+    if (session.authenticated) {
       router.push('/dashboard');
       return;
     }

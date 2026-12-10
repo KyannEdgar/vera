@@ -66,7 +66,16 @@ function formatSenderSource(rawFromEmail?: string): string {
 export const handler = async (event: SQSEvent): Promise<SQSBatchResponse> => {
   const batchItemFailures: SQSBatchItemFailure[] = [];
   const sourceEmail = formatSenderSource(process.env.ALERT_FROM_EMAIL);
-  const dashboardUrl = (process.env.DASHBOARD_URL || 'http://localhost:3000').replace(/\/$/, '');
+  const rawDashboardUrl = (process.env.DASHBOARD_URL || '').trim().replace(/\/$/, '');
+  const isDeployedRuntime =
+    Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME) || process.env.STAGE === 'prod';
+  const dashboardUrl =
+    rawDashboardUrl || (!isDeployedRuntime ? 'http://localhost:3000' : '');
+  if (!rawDashboardUrl && isDeployedRuntime) {
+    logger.error(
+      'DASHBOARD_URL environment variable is missing in deployed AlertConsumer; omitting localhost link'
+    );
+  }
   const tableName = process.env.TABLE_NAME || '';
 
   logger.info(`Received SQS alert batch containing ${event.Records.length} records`);
@@ -88,7 +97,9 @@ export const handler = async (event: SQSEvent): Promise<SQSBatchResponse> => {
       });
 
       const isOutage = alert.type === 'OUTAGE_DETECTED';
-      const monitorDashboardUrl = `${dashboardUrl}/dashboard?monitorId=${encodeURIComponent(alert.monitorId)}`;
+      const monitorDashboardUrl = dashboardUrl
+        ? `${dashboardUrl}/dashboard?monitorId=${encodeURIComponent(alert.monitorId)}`
+        : null;
       const failureCount = alert.consecutiveFailures ?? 1;
 
       toAddresses = Array.isArray(alert.recipientEmails)
@@ -130,7 +141,7 @@ export const handler = async (event: SQSEvent): Promise<SQSBatchResponse> => {
             `Status Code: ${alert.statusCode || 'N/A'}`,
             `Latency: ${alert.latencyMs}ms`,
             `Timestamp: ${alert.timestamp}`,
-            `Dashboard: ${monitorDashboardUrl}`,
+            ...(monitorDashboardUrl ? [`Dashboard: ${monitorDashboardUrl}`] : []),
           ].join('\n')
         : [
             `Good news! Your monitor "${alert.monitorName}" (${alert.url}) has RECOVERED.`,
@@ -138,7 +149,7 @@ export const handler = async (event: SQSEvent): Promise<SQSBatchResponse> => {
             `Status Code: ${alert.statusCode || 200}`,
             `Latency: ${alert.latencyMs}ms`,
             `Timestamp: ${alert.timestamp}`,
-            `Dashboard: ${monitorDashboardUrl}`,
+            ...(monitorDashboardUrl ? [`Dashboard: ${monitorDashboardUrl}`] : []),
           ].join('\n');
 
       const sendReal = process.env.STAGE === 'prod' || process.env.SEND_REAL_EMAILS === 'true';

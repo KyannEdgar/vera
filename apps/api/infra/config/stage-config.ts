@@ -66,31 +66,36 @@ export const getStageConfig = (app: cdk.App): StageConfig => {
       alertFromEmail:
         process.env.ALERT_FROM_EMAIL || envFile.ALERT_FROM_EMAIL || 'alerts@vera.kianabustan.com',
       sendRealEmails: true,
-      dashboardUrl: process.env.DASHBOARD_URL || envFile.DASHBOARD_URL || 'https://vera.dev',
+      dashboardUrl:
+        process.env.DASHBOARD_URL || envFile.DASHBOARD_URL || 'https://vera-mu-one.vercel.app',
       googleClientId,
       googleOAuthSecretName,
       callbackUrls: [
+        'https://vera-mu-one.vercel.app/auth/callback',
+        'https://vera-mu-one.vercel.app/api/auth/callback/cognito',
         'https://vera.dev/auth/callback',
         'https://vera.dev/api/auth/callback/cognito',
-        'https://vera-mu-one.vercel.app/auth/callback',
       ],
       logoutUrls: [
-        'https://vera.dev',
-        'https://vera.dev/',
         'https://vera-mu-one.vercel.app',
         'https://vera-mu-one.vercel.app/',
+        'https://vera.dev',
+        'https://vera.dev/',
       ],
     };
   }
 
+  // Note: `dev` is currently the live hosted environment (`vera-mu-one.vercel.app`),
+  // so PITR and RETAIN are enabled to prevent accidental data loss on CDK redeploys.
   return {
     stageName: 'dev',
-    removalPolicy: cdk.RemovalPolicy.DESTROY,
-    pointInTimeRecovery: false,
+    removalPolicy: cdk.RemovalPolicy.RETAIN,
+    pointInTimeRecovery: true,
     alertFromEmail:
       process.env.ALERT_FROM_EMAIL || envFile.ALERT_FROM_EMAIL || 'alerts@vera.kianabustan.com',
     sendRealEmails,
-    dashboardUrl: process.env.DASHBOARD_URL || envFile.DASHBOARD_URL || 'http://localhost:3000',
+    dashboardUrl:
+      process.env.DASHBOARD_URL || envFile.DASHBOARD_URL || 'https://vera-mu-one.vercel.app',
     googleClientId,
     googleOAuthSecretName,
     callbackUrls: [

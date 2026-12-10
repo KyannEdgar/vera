@@ -3,7 +3,12 @@ import { DynamoDBDocumentClient, GetCommand, QueryCommand } from '@aws-sdk/lib-d
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import { logger } from '../../lib/logger.js';
 import { tracer } from '../../lib/tracer.js';
-import { extractTenantId, jsonResponse, errorResponse } from '../../lib/api-response.js';
+import {
+  extractTenantId,
+  jsonResponse,
+  errorResponse,
+  handleApiError,
+} from '../../lib/api-response.js';
 import {
   QueryValidationError,
   buildPrefixedRangeQuery,
@@ -93,7 +98,6 @@ export const handler = async (
       return errorResponse(err.statusCode, err.message);
     }
     logger.error('Error fetching check logs', { err });
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return errorResponse(500, message);
+    return handleApiError(err);
   }
 };

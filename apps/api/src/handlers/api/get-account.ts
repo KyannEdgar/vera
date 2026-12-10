@@ -8,7 +8,7 @@ import {
   extractTenantEmail,
   extractTenantId,
   jsonResponse,
-  errorResponse,
+  handleApiError,
 } from '../../lib/api-response.js';
 import {
   getEffectiveManualProbesUsedToday,
@@ -75,7 +75,6 @@ export const handler = async (
     });
   } catch (err: unknown) {
     logger.error('Error fetching account profile', { err });
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return errorResponse(500, message);
+    return handleApiError(err);
   }
 };

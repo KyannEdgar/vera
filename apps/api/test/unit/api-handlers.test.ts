@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mockClient } from 'aws-sdk-client-mock';
-import { DynamoDBDocumentClient, PutCommand, QueryCommand, GetCommand, UpdateCommand, DeleteCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, PutCommand, QueryCommand, GetCommand, UpdateCommand, DeleteCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { SchedulerClient, CreateScheduleCommand, UpdateScheduleCommand, DeleteScheduleCommand } from '@aws-sdk/client-scheduler';
 import {
   CreateEmailIdentityCommand,
@@ -100,6 +100,8 @@ describe('Monitor API CRUD Handlers', () => {
       .on(GetEmailIdentityCommand)
       .rejects(new NotFoundException({ message: 'Identity not found', $metadata: {} }));
     ddbMock.on(QueryCommand).resolves({ Count: 0, Items: [] });
+    ddbMock.on(TransactWriteCommand).resolves({});
+    ddbMock.on(UpdateCommand).resolves({});
     ddbMock.on(GetCommand, { Key: { PK: `TENANT#${tenantId}`, SK: 'PROFILE' } }).resolves({
       Item: {
         PK: `TENANT#${tenantId}`,
@@ -122,7 +124,7 @@ describe('Monitor API CRUD Handlers', () => {
   describe('create-monitor handler', () => {
     it('creates a monitor and registers EventBridge schedule on free tier', async () => {
       ddbMock.on(QueryCommand).resolves({ Count: 0 });
-      ddbMock.on(PutCommand).resolves({});
+      ddbMock.on(TransactWriteCommand).resolves({});
       schedulerMock.on(CreateScheduleCommand).resolves({});
 
       const event = createEvent('POST', '/v1/monitors', {
@@ -144,10 +146,46 @@ describe('Monitor API CRUD Handlers', () => {
       expect(body.failureThreshold).toBe(2);
       expect(body.slowThresholdMs).toBe(400);
 
-      // Assert DynamoDB put
-      expect(ddbMock.commandCalls(PutCommand).length).toBe(1);
+      // Assert atomic DynamoDB transaction
+      expect(ddbMock.commandCalls(TransactWriteCommand).length).toBe(1);
       // Assert EventBridge schedule created
       expect(schedulerMock.commandCalls(CreateScheduleCommand).length).toBe(1);
+    });
+
+    it('rejects concurrent creation when atomic transaction fails quota condition', async () => {
+      const txError = new Error('Transaction cancelled');
+      txError.name = 'TransactionCanceledException';
+      ddbMock.on(TransactWriteCommand).rejects(txError);
+      schedulerMock.on(CreateScheduleCommand).resolves({});
+
+      const event = createEvent('POST', '/v1/monitors', {
+        name: 'Race Condition Monitor',
+        url: 'https://example.com/health',
+        intervalMinutes: 30,
+      });
+
+      const response = await createMonitorHandler(event);
+      expect(response.statusCode).toBe(403);
+      expect(JSON.parse(response.body!).error).toContain('Free tier limit reached');
+      expect(schedulerMock.commandCalls(CreateScheduleCommand).length).toBe(0);
+    });
+
+    it('rolls back DynamoDB monitor and monitorsCount when EventBridge scheduling fails', async () => {
+      ddbMock.on(TransactWriteCommand).resolves({});
+      schedulerMock.on(CreateScheduleCommand).rejects(new Error('Scheduler unavailable'));
+
+      const event = createEvent('POST', '/v1/monitors', {
+        name: 'Rollback Monitor',
+        url: 'https://example.com/health',
+        intervalMinutes: 30,
+      });
+
+      const response = await createMonitorHandler(event);
+      expect(response.statusCode).toBe(500);
+      expect(ddbMock.commandCalls(TransactWriteCommand).length).toBe(2);
+      const rollbackItems = ddbMock.commandCalls(TransactWriteCommand)[1].args[0].input.TransactItems;
+      expect(rollbackItems?.[0]).toHaveProperty('Delete');
+      expect(rollbackItems?.[1]).toHaveProperty('Update');
     });
 
     it('rejects 5-minute interval on free tier with 403 Forbidden', async () => {
@@ -342,7 +380,7 @@ describe('Monitor API CRUD Handlers', () => {
   });
 
   describe('delete-monitor handler', () => {
-    it('deletes monitor from DynamoDB and deletes EventBridge schedule', async () => {
+    it('deletes monitor from DynamoDB, decrements quota count, and deletes EventBridge schedule', async () => {
       ddbMock.on(GetCommand).resolves({
         Item: {
           PK: `TENANT#${tenantId}`,
@@ -351,6 +389,7 @@ describe('Monitor API CRUD Handlers', () => {
         },
       });
       ddbMock.on(DeleteCommand).resolves({});
+      ddbMock.on(UpdateCommand).resolves({});
       schedulerMock.on(DeleteScheduleCommand).resolves({});
 
       const event = createEvent('DELETE', '/v1/monitors/mon-1', undefined, { monitorId: 'mon-1' });
@@ -359,7 +398,60 @@ describe('Monitor API CRUD Handlers', () => {
       expect(response.statusCode).toBe(200);
       expect(JSON.parse(response.body!).success).toBe(true);
       expect(ddbMock.commandCalls(DeleteCommand).length).toBe(1);
+      expect(ddbMock.commandCalls(UpdateCommand).length).toBe(1);
       expect(schedulerMock.commandCalls(DeleteScheduleCommand).length).toBe(1);
+    });
+  });
+
+  describe('auth identity hardening', () => {
+    const buildUnauthenticatedSpoofEvent = () => {
+      const event = createEvent('GET', '/v1/monitors');
+      event.headers['X-Tenant-Id'] = 'spoofed-tenant';
+      event.headers['X-Tenant-Email'] = 'spoofed@evil.test';
+      (event.requestContext as unknown as { authorizer?: unknown }).authorizer = undefined;
+      return event;
+    };
+
+    it('rejects missing JWT claims and spoofed X-Tenant-* headers by default with 401', async () => {
+      delete process.env.ALLOW_DEV_AUTH_HEADERS;
+      delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+      process.env.STAGE = 'dev';
+
+      const response = await listMonitorsHandler(buildUnauthenticatedSpoofEvent());
+      expect(response.statusCode).toBe(401);
+      expect(JSON.parse(response.body!).error).toContain('Unauthorized');
+    });
+
+    it('rejects spoofed X-Tenant-* headers inside deployed Lambdas and prod even if ALLOW_DEV_AUTH_HEADERS=true', async () => {
+      process.env.ALLOW_DEV_AUTH_HEADERS = 'true';
+      process.env.AWS_LAMBDA_FUNCTION_NAME = 'vera-list-monitors';
+      process.env.STAGE = 'dev';
+
+      const lambdaRes = await listMonitorsHandler(buildUnauthenticatedSpoofEvent());
+      expect(lambdaRes.statusCode).toBe(401);
+
+      delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+      process.env.STAGE = 'prod';
+
+      const prodRes = await listMonitorsHandler(buildUnauthenticatedSpoofEvent());
+      expect(prodRes.statusCode).toBe(401);
+
+      delete process.env.ALLOW_DEV_AUTH_HEADERS;
+      process.env.STAGE = 'dev';
+    });
+
+    it('allows X-Tenant-Id fallback only in explicit non-Lambda local dev mode', async () => {
+      process.env.ALLOW_DEV_AUTH_HEADERS = 'true';
+      process.env.STAGE = 'dev';
+      delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+
+      const response = await listMonitorsHandler(buildUnauthenticatedSpoofEvent());
+      expect(response.statusCode).toBe(200);
+      expect(ddbMock.commandCalls(QueryCommand)[0].args[0].input.ExpressionAttributeValues?.[':pk']).toBe(
+        'TENANT#spoofed-tenant'
+      );
+
+      delete process.env.ALLOW_DEV_AUTH_HEADERS;
     });
   });
 

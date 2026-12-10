@@ -40,8 +40,7 @@ import {
 } from '@/lib/api-client';
 import {
   clearAuthTokens,
-  getAuthToken,
-  getUserEmailFromSession,
+  fetchAuthSession,
   performCognitoLogout,
 } from '@/lib/auth';
 import {
@@ -252,16 +251,25 @@ function DashboardInnerProvider({ children }: { children: React.ReactNode }) {
   }, [apiConfigured]);
 
   useEffect(() => {
-    const token = getAuthToken();
-    if (!token) {
-      clearAuthTokens();
-      setAuthStatus('unauthenticated');
-      router.replace('/');
-      return;
-    }
+    let cancelled = false;
 
-    setSessionEmail(getUserEmailFromSession() ?? '');
-    setAuthStatus('authenticated');
+    const verifySession = async () => {
+      const session = await fetchAuthSession();
+      if (cancelled) return;
+
+      if (!session.authenticated) {
+        await clearAuthTokens();
+        if (cancelled) return;
+        setAuthStatus('unauthenticated');
+        router.replace('/');
+        return;
+      }
+
+      setSessionEmail(session.email ?? '');
+      setAuthStatus('authenticated');
+    };
+
+    void verifySession();
 
     const queryMonitorId =
       typeof window !== 'undefined'
@@ -381,7 +389,7 @@ function DashboardInnerProvider({ children }: { children: React.ReactNode }) {
       (err) => err instanceof ApiClientError && err.status === 401
     );
     if (unauthorized) {
-      clearAuthTokens();
+      void clearAuthTokens();
       queryClient.clear();
       setAuthStatus('unauthenticated');
       router.replace('/');
@@ -765,7 +773,7 @@ function DashboardInnerProvider({ children }: { children: React.ReactNode }) {
 
   const signOutSession = () => {
     queryClient.clear();
-    performCognitoLogout();
+    void performCognitoLogout();
   };
 
   return (

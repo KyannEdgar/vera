@@ -10,6 +10,7 @@ import {
   extractTenantId,
   jsonResponse,
   errorResponse,
+  handleApiError,
 } from '../../lib/api-response.js';
 import { getOrCreateTenantProfile } from '../../lib/plan-guard.js';
 import { requestEmailIdentityVerification } from '../../lib/ses-identity.js';
@@ -68,7 +69,6 @@ export const handler = async (
     return jsonResponse(200, result);
   } catch (err: unknown) {
     logger.error('Error requesting SES email verification', { err });
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return errorResponse(500, message);
+    return handleApiError(err);
   }
 };

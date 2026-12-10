@@ -295,4 +295,47 @@ describe('health-check consecutive failure threshold & alert recipients', () => 
     expect(putCalls[0].args[0].input.Item?.state).toBe('FAILED');
     expect(putCalls[0].args[0].input.Item?.errorReason).toContain('Email address is not verified.');
   });
+
+  it('does not fall back to localhost link when DASHBOARD_URL is unset in deployed runtime', async () => {
+    process.env.SEND_REAL_EMAILS = 'true';
+    process.env.AWS_LAMBDA_FUNCTION_NAME = 'vera-alert-consumer';
+    delete process.env.DASHBOARD_URL;
+
+    const sqsEvent: SQSEvent = {
+      Records: [
+        {
+          messageId: 'msg-no-localhost',
+          receiptHandle: 'rcpt-3',
+          md5OfBody: 'md5',
+          eventSource: 'aws:sqs',
+          eventSourceARN: 'arn:aws:sqs:ap-southeast-1:123:alerts',
+          awsRegion: 'ap-southeast-1',
+          attributes: {} as any,
+          messageAttributes: {},
+          body: JSON.stringify({
+            alertId: '55555555-2222-3333-4444-555555555555',
+            type: 'OUTAGE_DETECTED',
+            tenantId,
+            monitorId,
+            monitorName: 'Prod API',
+            url: 'https://api.acme.dev/health',
+            previousStatus: 'UP',
+            currentStatus: 'DOWN',
+            recipientEmails: ['ops@acme.dev'],
+            timestamp: '2026-11-26T12:00:00.000Z',
+          }),
+        },
+      ],
+    };
+
+    const res = await alertConsumerHandler(sqsEvent);
+    expect(res.batchItemFailures).toEqual([]);
+    const emailInput = sesMock.commandCalls(SendEmailCommand)[0].args[0].input;
+    const textBody = emailInput.Message?.Body?.Text?.Data || '';
+    const htmlBody = emailInput.Message?.Body?.Html?.Data || '';
+    expect(textBody).not.toContain('localhost:3000');
+    expect(htmlBody).not.toContain('localhost:3000');
+
+    delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+  });
 });

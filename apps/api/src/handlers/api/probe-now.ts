@@ -8,6 +8,7 @@ import {
   extractTenantId,
   jsonResponse,
   errorResponse,
+  handleApiError,
 } from '../../lib/api-response.js';
 import {
   PlanLimitError,
@@ -92,7 +93,6 @@ export const handler = async (
     });
   } catch (err: unknown) {
     logger.error('Error executing manual probe', { err });
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return errorResponse(500, message);
+    return handleApiError(err);
   }
 };

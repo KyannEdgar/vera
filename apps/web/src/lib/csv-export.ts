@@ -4,16 +4,27 @@ import type {
   IncidentRecord,
 } from '@vera/shared';
 
+const FORMULA_PREFIX_PATTERN = /^[\s]*[=+\-@\t\r]/;
+
 /**
- * RFC-4180 CSV cell escaping. Quotes fields containing commas, quotes, or newlines.
+ * Neutralizes spreadsheet formula injection (CWE-1236) before CSV quoting so
+ * Excel/Google Sheets never interpret cells starting with =, +, -, @, tab, or CR.
+ */
+export function sanitizeCsvCellText(text: string): string {
+  return FORMULA_PREFIX_PATTERN.test(text) ? `'${text}` : text;
+}
+
+/**
+ * RFC-4180 CSV cell escaping with formula-injection neutralization.
+ * Quotes fields containing commas, quotes, or newlines.
  */
 export function escapeCsvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
-  const text = String(value);
-  if (/[",\r\n]/.test(text)) {
-    return `"${text.replace(/"/g, '""')}"`;
+  const sanitized = sanitizeCsvCellText(String(value));
+  if (/[",\r\n]/.test(sanitized)) {
+    return `"${sanitized.replace(/"/g, '""')}"`;
   }
-  return text;
+  return sanitized;
 }
 
 /**

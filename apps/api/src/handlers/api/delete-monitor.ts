@@ -1,9 +1,19 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, DeleteCommand, GetCommand } from '@aws-sdk/lib-dynamodb';
+import {
+  DynamoDBDocumentClient,
+  DeleteCommand,
+  GetCommand,
+  UpdateCommand,
+} from '@aws-sdk/lib-dynamodb';
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import { logger } from '../../lib/logger.js';
 import { tracer } from '../../lib/tracer.js';
-import { extractTenantId, jsonResponse, errorResponse } from '../../lib/api-response.js';
+import {
+  extractTenantId,
+  jsonResponse,
+  errorResponse,
+  handleApiError,
+} from '../../lib/api-response.js';
 import { SchedulerRepository } from '../../repositories/scheduler.repo.js';
 
 const ddbClient = tracer.captureAWSv3Client(new DynamoDBClient({}));
@@ -12,6 +22,14 @@ const schedulerRepo = new SchedulerRepository();
 
 const TABLE_NAME = process.env.TABLE_NAME || '';
 const SCHEDULE_GROUP_NAME = process.env.SCHEDULE_GROUP_NAME || '';
+
+function isConditionalCheckFailed(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    (err as { name?: string }).name === 'ConditionalCheckFailedException'
+  );
+}
 
 export const handler = async (
   event: APIGatewayProxyEventV2
@@ -41,18 +59,49 @@ export const handler = async (
       return errorResponse(404, `Monitor with ID ${monitorId} not found`);
     }
 
-    // 1. Delete monitor record in DynamoDB
-    await docClient.send(
-      new DeleteCommand({
-        TableName: TABLE_NAME,
-        Key: {
-          PK: `TENANT#${tenantId}`,
-          SK: `MONITOR#${monitorId}`,
-        },
-      })
-    );
+    // 1. Conditionally delete monitor record so concurrent deletes cannot double-decrement
+    try {
+      await docClient.send(
+        new DeleteCommand({
+          TableName: TABLE_NAME,
+          Key: {
+            PK: `TENANT#${tenantId}`,
+            SK: `MONITOR#${monitorId}`,
+          },
+          ConditionExpression: 'attribute_exists(PK)',
+        })
+      );
+    } catch (delErr) {
+      if (isConditionalCheckFailed(delErr)) {
+        return errorResponse(404, `Monitor with ID ${monitorId} not found`);
+      }
+      throw delErr;
+    }
 
-    // 2. Tear down EventBridge schedule
+    // 2. Atomically decrement monitorsCount clamped at >= 0
+    try {
+      await docClient.send(
+        new UpdateCommand({
+          TableName: TABLE_NAME,
+          Key: {
+            PK: `TENANT#${tenantId}`,
+            SK: 'PROFILE',
+          },
+          UpdateExpression: 'SET monitorsCount = monitorsCount - :one, updatedAt = :now',
+          ConditionExpression: 'attribute_exists(PK) AND monitorsCount >= :one',
+          ExpressionAttributeValues: {
+            ':one': 1,
+            ':now': new Date().toISOString(),
+          },
+        })
+      );
+    } catch (decErr) {
+      if (!isConditionalCheckFailed(decErr)) {
+        throw decErr;
+      }
+    }
+
+    // 3. Tear down EventBridge schedule
     await schedulerRepo.deleteSchedule(monitorId, SCHEDULE_GROUP_NAME);
 
     logger.info('Successfully deleted monitor and schedule', { tenantId, monitorId });
@@ -63,7 +112,6 @@ export const handler = async (
     });
   } catch (err: unknown) {
     logger.error('Error deleting monitor', { err });
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return errorResponse(500, message);
+    return handleApiError(err);
   }
 };

@@ -83,9 +83,7 @@ export class ComputeStack extends cdk.Stack {
         ALERT_FROM_EMAIL: config.alertFromEmail,
         STAGE: config.stageName,
         SEND_REAL_EMAILS: config.sendRealEmails === false ? 'false' : 'true',
-        DASHBOARD_URL:
-          config.dashboardUrl ||
-          (config.stageName === 'prod' ? 'https://vera.dev' : 'http://localhost:3000'),
+        DASHBOARD_URL: config.dashboardUrl || 'https://vera-mu-one.vercel.app',
       },
     });
 

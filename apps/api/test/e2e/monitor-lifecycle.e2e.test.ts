@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mockClient } from 'aws-sdk-client-mock';
-import { DynamoDBDocumentClient, PutCommand, QueryCommand, GetCommand, UpdateCommand, DeleteCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, PutCommand, QueryCommand, GetCommand, UpdateCommand, DeleteCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { SchedulerClient, CreateScheduleCommand, DeleteScheduleCommand } from '@aws-sdk/client-scheduler';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { SESClient, SendEmailCommand } from '@aws-sdk/client-ses';
@@ -95,6 +95,30 @@ describe('Vera End-to-End Simulation: Full Monitor & Alerting Lifecycle', () => 
     ddbMock.on(DeleteCommand).callsFake((input) => {
       const { PK, SK } = input.Key;
       if (database[PK]) delete database[PK][SK];
+      return {};
+    });
+
+    ddbMock.on(TransactWriteCommand).callsFake((input) => {
+      for (const item of input.TransactItems || []) {
+        if (item.Put) {
+          const { PK, SK, ...rest } = item.Put.Item;
+          if (!database[PK]) database[PK] = {};
+          database[PK][SK] = { PK, SK, ...rest };
+        } else if (item.Delete) {
+          const { PK, SK } = item.Delete.Key;
+          if (database[PK]) delete database[PK][SK];
+        } else if (item.Update) {
+          const { PK, SK } = item.Update.Key;
+          if (!database[PK]) database[PK] = {};
+          if (!database[PK][SK]) database[PK][SK] = { PK, SK };
+          const currentCount = database[PK][SK].monitorsCount ?? 0;
+          if (item.Update.UpdateExpression?.includes('+ :one')) {
+            database[PK][SK].monitorsCount = currentCount + 1;
+          } else if (item.Update.UpdateExpression?.includes('- :one')) {
+            database[PK][SK].monitorsCount = Math.max(0, currentCount - 1);
+          }
+        }
+      }
       return {};
     });
 
