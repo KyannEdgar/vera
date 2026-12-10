@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
 import { getRequiredApiBaseUrl } from '@/lib/cognito-config';
+import { isAllowedProxyPath } from '@/lib/proxy-path';
 import {
   applyAuthCookies,
   clearAuthCookies,
@@ -30,10 +31,10 @@ async function forwardProxyRequest(request: NextRequest, context: RouteContext) 
   }
 
   const { path } = await context.params;
-  const joinedPath = Array.isArray(path) ? path.join('/') : '';
-  if (!joinedPath || joinedPath.includes('..') || !joinedPath.startsWith('v1/')) {
+  if (!isAllowedProxyPath(path)) {
     return NextResponse.json({ error: 'Invalid API proxy path.' }, { status: 400 });
   }
+  const joinedPath = path.join('/');
 
   const cookieStore = await cookies();
   const session = await resolveServerSession(cookieStore, request.nextUrl.origin);

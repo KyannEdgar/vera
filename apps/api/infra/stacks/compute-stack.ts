@@ -58,12 +58,23 @@ export class ComputeStack extends cdk.Stack {
       environment: {
         TABLE_NAME: table.tableName,
         ALERT_QUEUE_URL: alertQueue.queueUrl,
+        SCHEDULE_GROUP_NAME: this.scheduleGroup.name!,
       },
     });
 
     // Grant least-privilege IAM permissions to Health Check Worker
     table.grantReadWriteData(this.healthCheckWorker);
     alertQueue.grantSendMessages(this.healthCheckWorker);
+    this.healthCheckWorker.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'AllowOrphanedScheduleCleanup',
+        effect: iam.Effect.ALLOW,
+        actions: ['scheduler:DeleteSchedule'],
+        resources: [
+          `arn:aws:scheduler:${this.region}:${this.account}:schedule/${this.scheduleGroup.name}/*`,
+        ],
+      })
+    );
 
     // Grant Scheduler Role permission to invoke Health Check Worker
     this.healthCheckWorker.grantInvoke(this.schedulerExecutionRole);

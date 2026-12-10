@@ -272,6 +272,11 @@ describe('Monitor API CRUD Handlers', () => {
             url: 'https://api2.example.com',
             currentStatus: 'DOWN',
           },
+          {
+            PK: `TENANT#${tenantId}`,
+            SK: 'MONITOR#ghost-no-name',
+            currentStatus: 'UP',
+          },
         ],
       });
 

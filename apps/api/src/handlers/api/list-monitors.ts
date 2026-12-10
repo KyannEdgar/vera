@@ -29,11 +29,21 @@ export const handler = async (
       })
     );
 
-    const monitors = (result.Items || []).map((item) => {
-      // Strip internal single-table PK/SK attributes from output
-      const { PK, SK, ...monitor } = item;
-      return monitor;
-    });
+    const monitors = (result.Items || [])
+      .map((item) => {
+        // Strip internal single-table PK/SK attributes from output
+        const { PK, SK, ...monitor } = item;
+        void PK;
+        void SK;
+        return monitor;
+      })
+      .filter(
+        (monitor) =>
+          typeof monitor.name === 'string' &&
+          monitor.name.trim().length > 0 &&
+          typeof monitor.url === 'string' &&
+          monitor.url.trim().length > 0
+      );
 
     return jsonResponse(200, {
       monitors,
