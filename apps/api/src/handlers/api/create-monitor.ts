@@ -1,5 +1,10 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, DeleteCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import {
+  DynamoDBDocumentClient,
+  QueryCommand,
+  TransactWriteCommand,
+  UpdateCommand,
+} from '@aws-sdk/lib-dynamodb';
 import { SESv2Client } from '@aws-sdk/client-sesv2';
 import { randomUUID } from 'node:crypto';
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
@@ -12,11 +17,13 @@ import {
   extractTenantId,
   jsonResponse,
   errorResponse,
+  handleApiError,
 } from '../../lib/api-response.js';
 import {
   PlanLimitError,
   enforceMonitorCreationLimits,
   getOrCreateTenantProfile,
+  getPlanLimits,
 } from '../../lib/plan-guard.js';
 import { ensureSandboxEmailsVerificationRequested } from '../../lib/ses-identity.js';
 import { SchedulerRepository } from '../../repositories/scheduler.repo.js';
@@ -30,6 +37,14 @@ const TABLE_NAME = process.env.TABLE_NAME || '';
 const SCHEDULE_GROUP_NAME = process.env.SCHEDULE_GROUP_NAME || '';
 const HEALTH_CHECK_WORKER_ARN = process.env.HEALTH_CHECK_WORKER_ARN || '';
 const SCHEDULER_ROLE_ARN = process.env.SCHEDULER_ROLE_ARN || '';
+
+function isTransactionCanceled(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    (err as { name?: string }).name === 'TransactionCanceledException'
+  );
+}
 
 export const handler = async (
   event: APIGatewayProxyEventV2
@@ -49,23 +64,42 @@ export const handler = async (
 
     const input = parseResult.data;
 
-    // Resolve tenant profile and enforce plan quotas (max monitors, min interval, alert email limit)
+    // Resolve tenant profile and ensure monitorsCount is initialized for legacy profiles
     const profile = await getOrCreateTenantProfile(docClient, TABLE_NAME, tenantId, ownerEmail);
+    const limits = getPlanLimits(profile.plan);
 
-    const existingMonitors = await docClient.send(
-      new QueryCommand({
-        TableName: TABLE_NAME,
-        KeyConditionExpression: 'PK = :pk AND begins_with(SK, :skPrefix)',
-        ExpressionAttributeValues: {
-          ':pk': `TENANT#${tenantId}`,
-          ':skPrefix': 'MONITOR#',
-        },
-        Select: 'COUNT',
-      })
-    );
+    let knownMonitorCount = profile.monitorsCount;
+    if (knownMonitorCount === undefined) {
+      const existingMonitors = await docClient.send(
+        new QueryCommand({
+          TableName: TABLE_NAME,
+          KeyConditionExpression: 'PK = :pk AND begins_with(SK, :skPrefix)',
+          ExpressionAttributeValues: {
+            ':pk': `TENANT#${tenantId}`,
+            ':skPrefix': 'MONITOR#',
+          },
+          Select: 'COUNT',
+        })
+      );
+      knownMonitorCount = existingMonitors?.Count ?? 0;
+
+      // Seed monitorsCount once without overwriting concurrent atomic updates
+      try {
+        await docClient.send(
+          new UpdateCommand({
+            TableName: TABLE_NAME,
+            Key: { PK: `TENANT#${tenantId}`, SK: 'PROFILE' },
+            UpdateExpression: 'SET monitorsCount = if_not_exists(monitorsCount, :count)',
+            ExpressionAttributeValues: { ':count': knownMonitorCount },
+          })
+        );
+      } catch {
+        // Non-fatal if profile write fails before atomic transaction check
+      }
+    }
 
     try {
-      enforceMonitorCreationLimits(profile, existingMonitors?.Count ?? 0, {
+      enforceMonitorCreationLimits(profile, knownMonitorCount, {
         intervalMinutes: input.intervalMinutes,
         alertEmails: input.alertEmails,
       });
@@ -109,17 +143,50 @@ export const handler = async (
       updatedAt: now,
     };
 
-    // 1. Save monitor record in DynamoDB
-    await docClient.send(
-      new PutCommand({
-        TableName: TABLE_NAME,
-        Item: {
-          PK: `TENANT#${tenantId}`,
-          SK: `MONITOR#${monitorId}`,
-          ...monitorRecord,
-        },
-      })
-    );
+    // 1. Atomically increment PROFILE.monitorsCount (< maxMonitors) and insert monitor record
+    try {
+      await docClient.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Update: {
+                TableName: TABLE_NAME,
+                Key: { PK: `TENANT#${tenantId}`, SK: 'PROFILE' },
+                UpdateExpression:
+                  'SET monitorsCount = if_not_exists(monitorsCount, :zero) + :one, updatedAt = :now',
+                ConditionExpression:
+                  '(attribute_not_exists(monitorsCount) AND :zero < :maxMonitors) OR monitorsCount < :maxMonitors',
+                ExpressionAttributeValues: {
+                  ':zero': 0,
+                  ':one': 1,
+                  ':maxMonitors': limits.maxMonitors,
+                  ':now': now,
+                },
+              },
+            },
+            {
+              Put: {
+                TableName: TABLE_NAME,
+                Item: {
+                  PK: `TENANT#${tenantId}`,
+                  SK: `MONITOR#${monitorId}`,
+                  ...monitorRecord,
+                },
+                ConditionExpression: 'attribute_not_exists(PK)',
+              },
+            },
+          ],
+        })
+      );
+    } catch (txErr) {
+      if (isTransactionCanceled(txErr)) {
+        return errorResponse(
+          403,
+          `${limits.label} tier limit reached. You can register a maximum of ${limits.maxMonitors} monitors.`
+        );
+      }
+      throw txErr;
+    }
 
     // 2. Provision recurring schedule in EventBridge Scheduler
     try {
@@ -136,16 +203,35 @@ export const handler = async (
       });
     } catch (schedErr) {
       logger.error('Failed to provision EventBridge schedule', { schedErr, monitorId });
-      // Best-effort cleanup of orphaned monitor record
+      // Compensate: roll back both the monitor item and PROFILE.monitorsCount
       try {
         await docClient.send(
-          new DeleteCommand({
-            TableName: TABLE_NAME,
-            Key: { PK: `TENANT#${tenantId}`, SK: `MONITOR#${monitorId}` },
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Delete: {
+                  TableName: TABLE_NAME,
+                  Key: { PK: `TENANT#${tenantId}`, SK: `MONITOR#${monitorId}` },
+                },
+              },
+              {
+                Update: {
+                  TableName: TABLE_NAME,
+                  Key: { PK: `TENANT#${tenantId}`, SK: 'PROFILE' },
+                  UpdateExpression:
+                    'SET monitorsCount = monitorsCount - :one, updatedAt = :now',
+                  ConditionExpression: 'monitorsCount >= :one',
+                  ExpressionAttributeValues: {
+                    ':one': 1,
+                    ':now': new Date().toISOString(),
+                  },
+                },
+              },
+            ],
           })
         );
       } catch {
-        // Ignore cleanup failure before propagating original scheduler error
+        // Ignore rollback failure before propagating original scheduler error
       }
       throw schedErr;
     }
@@ -159,7 +245,6 @@ export const handler = async (
     return jsonResponse(201, monitorRecord);
   } catch (err: unknown) {
     logger.error('Error creating monitor', { err });
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return errorResponse(500, message);
+    return handleApiError(err);
   }
 };

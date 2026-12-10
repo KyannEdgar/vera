@@ -52,6 +52,7 @@ export const TenantProfileSchema = z.object({
   externalCustomerId: z.string().optional(),
   manualProbesUsedToday: z.number().int().min(0).default(0),
   manualProbesResetDate: z.string(),
+  monitorsCount: z.number().int().min(0).optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });

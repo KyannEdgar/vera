@@ -10,14 +10,14 @@ import {
   type TenantProfile,
   type UpdateMonitorInput,
 } from '@vera/shared';
-import { getAuthToken } from './auth';
-
-const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
+import {
+  getRequiredApiBaseUrl,
+  hasConfiguredApiUrl,
+  refreshAuthSession,
+} from './auth';
 
 export const SERVICE_UNREACHABLE_MESSAGE =
   'Unable to reach the monitoring service right now. Please try again shortly.';
-
-export { getAuthToken, getUserEmailFromSession } from './auth';
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -96,34 +96,32 @@ export interface ListAlertsResponse {
 }
 
 export function hasApiBaseUrl(): boolean {
-  return API_BASE_URL.length > 0;
+  return hasConfiguredApiUrl();
 }
 
-export function isAuthenticatedSession(): boolean {
-  return Boolean(getAuthToken());
-}
-
-async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  if (!API_BASE_URL) {
+async function apiRequest<T>(path: string, init: RequestInit = {}, retriedRefresh = false): Promise<T> {
+  if (!getRequiredApiBaseUrl()) {
     console.error('NEXT_PUBLIC_API_URL is not configured');
     throw new ApiClientError(0, SERVICE_UNREACHABLE_MESSAGE);
-  }
-
-  const token = getAuthToken();
-  if (!token) {
-    throw new ApiClientError(401, 'Authentication required');
   }
 
   const headers = new Headers(init.headers);
   if (!headers.has('Content-Type') && init.body) {
     headers.set('Content-Type', 'application/json');
   }
-  headers.set('Authorization', `Bearer ${token}`);
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(`/api/proxy${path}`, {
     ...init,
+    credentials: 'same-origin',
     headers,
   });
+
+  if (response.status === 401 && !retriedRefresh) {
+    const refreshed = await refreshAuthSession();
+    if (refreshed.authenticated) {
+      return apiRequest<T>(path, init, true);
+    }
+  }
 
   if (!response.ok) {
     let errorMessage = `Request failed (${response.status})`;

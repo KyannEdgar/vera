@@ -4,7 +4,12 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from '
 import { z } from 'zod';
 import { logger } from '../../lib/logger.js';
 import { tracer } from '../../lib/tracer.js';
-import { extractTenantId, jsonResponse, errorResponse } from '../../lib/api-response.js';
+import {
+  extractTenantId,
+  jsonResponse,
+  errorResponse,
+  handleApiError,
+} from '../../lib/api-response.js';
 
 const ddbClient = tracer.captureAWSv3Client(new DynamoDBClient({}));
 const docClient = DynamoDBDocumentClient.from(ddbClient);
@@ -126,7 +131,6 @@ export const handler = async (
     });
   } catch (err: unknown) {
     logger.error('Error updating incident', { err });
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return errorResponse(500, message);
+    return handleApiError(err);
   }
 };

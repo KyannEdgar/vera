@@ -3,7 +3,12 @@ import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import { logger } from '../../lib/logger.js';
 import { tracer } from '../../lib/tracer.js';
-import { extractTenantId, jsonResponse, errorResponse } from '../../lib/api-response.js';
+import {
+  extractTenantId,
+  jsonResponse,
+  errorResponse,
+  handleApiError,
+} from '../../lib/api-response.js';
 
 const ddbClient = tracer.captureAWSv3Client(new DynamoDBClient({}));
 const docClient = DynamoDBDocumentClient.from(ddbClient);
@@ -42,7 +47,6 @@ export const handler = async (
     return jsonResponse(200, monitor);
   } catch (err: unknown) {
     logger.error('Error fetching monitor', { err });
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return errorResponse(500, message);
+    return handleApiError(err);
   }
 };

@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Template, Match } from 'aws-cdk-lib/assertions';
 import { describe, expect, it } from 'vitest';
 import { StatefulStack } from '../../infra/stacks/stateful-stack.js';
+import { getStageConfig } from '../../infra/config/stage-config.js';
 
 describe('StatefulStack IaC Unit Tests', () => {
   const app = new cdk.App();
@@ -85,5 +86,16 @@ describe('StatefulStack IaC Unit Tests', () => {
       }),
     });
     expect(JSON.stringify(googleTemplate.toJSON())).not.toContain('mock-google-secret');
+  });
+
+  it('enforces RETAIN, PITR, and hosted Vercel dashboard URLs for dev and prod stages', () => {
+    for (const stage of ['dev', 'prod'] as const) {
+      const cfg = getStageConfig(new cdk.App({ context: { stage } }));
+      expect(cfg.removalPolicy).toBe(cdk.RemovalPolicy.RETAIN);
+      expect(cfg.pointInTimeRecovery).toBe(true);
+      expect(cfg.dashboardUrl).toBe('https://vera-mu-one.vercel.app');
+      expect(cfg.callbackUrls).toContain('https://vera-mu-one.vercel.app/auth/callback');
+      expect(cfg.logoutUrls).toContain('https://vera-mu-one.vercel.app');
+    }
   });
 });
