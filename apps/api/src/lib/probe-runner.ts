@@ -16,10 +16,33 @@ import {
 import { executeHttpProbe } from './http-probe.js';
 import { logger } from './logger.js';
 import { tracer } from './tracer.js';
+import { SchedulerRepository } from '../repositories/scheduler.repo.js';
 
 const defaultDdbClient = tracer.captureAWSv3Client(new DynamoDBClient({}));
 const defaultDocClient = DynamoDBDocumentClient.from(defaultDdbClient);
 const defaultSqsClient = tracer.captureAWSv3Client(new SQSClient({}));
+const defaultSchedulerRepo = new SchedulerRepository();
+
+function isConditionalCheckFailed(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    (err as { name?: string }).name === 'ConditionalCheckFailedException'
+  );
+}
+
+async function cleanupOrphanedSchedule(monitorId: string): Promise<void> {
+  const scheduleGroupName = process.env.SCHEDULE_GROUP_NAME || '';
+  if (!scheduleGroupName) return;
+  try {
+    await defaultSchedulerRepo.deleteSchedule(monitorId, scheduleGroupName);
+  } catch (err) {
+    logger.warn('Failed to clean up lingering schedule for deleted monitor', {
+      monitorId,
+      err,
+    });
+  }
+}
 
 export interface ProbeRunnerParams {
   tenantId: string;
@@ -36,6 +59,7 @@ export interface ProbeExecutionResult {
   currentStatus: MonitorStatus;
   consecutiveFailures: number;
   alertQueued: boolean;
+  abortedDeleted?: boolean;
 }
 
 async function resolveProfileEmail(
@@ -80,15 +104,58 @@ export async function runMonitorProbe(
 
   logger.info('Executing monitor probe', { tenantId, monitorId, url });
 
-  // 1. Execute real SSRF-pinned HTTP/HTTPS probe with phase timings & TLS inspection
-  const probe = await executeHttpProbe({ url, method, timeoutMs });
-  const { status: probeStatus, statusCode, latencyMs, errorReason, timing, tls } = probe;
+  const ttl = Math.floor(Date.now() / 1000) + DB_TTL_RETENTION_DAYS * 86400;
 
-  if (probeStatus === 'DOWN') {
-    logger.warn('Monitor probe failed', { error: errorReason, latencyMs, url });
+  // 1. Read monitor state first; abort immediately if monitor was deleted
+  let existingItem: Record<string, unknown> | undefined;
+  let confirmedMissing = false;
+
+  if (tableName) {
+    try {
+      const getResult = await defaultDocClient.send(
+        new GetCommand({
+          TableName: tableName,
+          Key: {
+            PK: `TENANT#${tenantId}`,
+            SK: `MONITOR#${monitorId}`,
+          },
+        })
+      );
+
+      if (getResult.Item) {
+        existingItem = getResult.Item;
+      } else {
+        confirmedMissing = true;
+      }
+    } catch (err) {
+      logger.error('Failed to retrieve monitor state from DynamoDB', { err });
+    }
   }
 
-  // 2. Read previous monitor state & alerting configuration
+  if (confirmedMissing) {
+    logger.warn('Monitor no longer exists; aborting probe and cleaning up schedule', {
+      tenantId,
+      monitorId,
+    });
+    await cleanupOrphanedSchedule(monitorId);
+    return {
+      checkRecord: {
+        checkId,
+        monitorId,
+        tenantId,
+        timestamp,
+        status: 'UP',
+        latencyMs: 0,
+        ttl,
+      },
+      previousStatus: 'PENDING',
+      currentStatus: 'PENDING',
+      consecutiveFailures: 0,
+      alertQueued: false,
+      abortedDeleted: true,
+    };
+  }
+
   let previousStatus: MonitorStatus = 'UP';
   let monitorName = url;
   let failureThreshold = 2;
@@ -98,48 +165,42 @@ export async function runMonitorProbe(
   let storedOwnerEmail: string | undefined;
   let itemAlertEmails: string[] = [];
 
-  try {
-    const getResult = await defaultDocClient.send(
-      new GetCommand({
-        TableName: tableName,
-        Key: {
-          PK: `TENANT#${tenantId}`,
-          SK: `MONITOR#${monitorId}`,
-        },
-      })
-    );
-
-    if (getResult.Item) {
-      previousStatus = (getResult.Item.currentStatus as MonitorStatus) || 'UP';
-      monitorName = (getResult.Item.name as string) || url;
-      if (typeof getResult.Item.failureThreshold === 'number' && getResult.Item.failureThreshold >= 1) {
-        failureThreshold = getResult.Item.failureThreshold;
-      }
-      if (typeof getResult.Item.alertEnabled === 'boolean') {
-        alertEnabled = getResult.Item.alertEnabled;
-      }
-      if (
-        typeof getResult.Item.consecutiveFailures === 'number' &&
-        getResult.Item.consecutiveFailures >= 0
-      ) {
-        prevConsecutiveFailures = getResult.Item.consecutiveFailures;
-      }
-      if (
-        typeof getResult.Item.activeIncidentId === 'string' &&
-        getResult.Item.activeIncidentId
-      ) {
-        activeIncidentId = getResult.Item.activeIncidentId;
-      }
-      itemAlertEmails = Array.isArray(getResult.Item.alertEmails)
-        ? getResult.Item.alertEmails.filter((e): e is string => typeof e === 'string' && e.includes('@'))
-        : [];
-      storedOwnerEmail =
-        typeof getResult.Item.ownerEmail === 'string' && getResult.Item.ownerEmail.includes('@')
-          ? getResult.Item.ownerEmail
-          : undefined;
+  if (existingItem) {
+    previousStatus = (existingItem.currentStatus as MonitorStatus) || 'UP';
+    monitorName = (existingItem.name as string) || url;
+    if (typeof existingItem.failureThreshold === 'number' && existingItem.failureThreshold >= 1) {
+      failureThreshold = existingItem.failureThreshold;
     }
-  } catch (err) {
-    logger.error('Failed to retrieve monitor state from DynamoDB', { err });
+    if (typeof existingItem.alertEnabled === 'boolean') {
+      alertEnabled = existingItem.alertEnabled;
+    }
+    if (
+      typeof existingItem.consecutiveFailures === 'number' &&
+      existingItem.consecutiveFailures >= 0
+    ) {
+      prevConsecutiveFailures = existingItem.consecutiveFailures;
+    }
+    if (
+      typeof existingItem.activeIncidentId === 'string' &&
+      existingItem.activeIncidentId
+    ) {
+      activeIncidentId = existingItem.activeIncidentId;
+    }
+    itemAlertEmails = Array.isArray(existingItem.alertEmails)
+      ? existingItem.alertEmails.filter((e): e is string => typeof e === 'string' && e.includes('@'))
+      : [];
+    storedOwnerEmail =
+      typeof existingItem.ownerEmail === 'string' && existingItem.ownerEmail.includes('@')
+        ? existingItem.ownerEmail
+        : undefined;
+  }
+
+  // 2. Execute real SSRF-pinned HTTP/HTTPS probe with phase timings & TLS inspection
+  const probe = await executeHttpProbe({ url, method, timeoutMs });
+  const { status: probeStatus, statusCode, latencyMs, errorReason, timing, tls } = probe;
+
+  if (probeStatus === 'DOWN') {
+    logger.warn('Monitor probe failed', { error: errorReason, latencyMs, url });
   }
 
   // 3. Resolve authoritative recipient emails: monitor.alertEmails -> monitor.ownerEmail -> profile.email
@@ -164,7 +225,6 @@ export async function runMonitorProbe(
   let nextMonitorStatus: MonitorStatus = 'UP';
   let alertType: AlertEvent['type'] | null = null;
   let nextActiveIncidentId: string | null | undefined = activeIncidentId;
-  const ttl = Math.floor(Date.now() / 1000) + DB_TTL_RETENTION_DAYS * 86400;
 
   if (probeStatus === 'DOWN') {
     nextConsecutiveFailures = prevConsecutiveFailures + 1;
@@ -321,17 +381,37 @@ export async function runMonitorProbe(
     exprValues[':inc'] = null;
   }
 
-  await defaultDocClient.send(
-    new UpdateCommand({
-      TableName: tableName,
-      Key: {
-        PK: `TENANT#${tenantId}`,
-        SK: `MONITOR#${monitorId}`,
-      },
-      UpdateExpression: `SET ${setClauses.join(', ')}`,
-      ExpressionAttributeValues: exprValues,
-    })
-  );
+  try {
+    await defaultDocClient.send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: {
+          PK: `TENANT#${tenantId}`,
+          SK: `MONITOR#${monitorId}`,
+        },
+        UpdateExpression: `SET ${setClauses.join(', ')}`,
+        ConditionExpression: 'attribute_exists(PK)',
+        ExpressionAttributeValues: exprValues,
+      })
+    );
+  } catch (updateErr) {
+    if (isConditionalCheckFailed(updateErr)) {
+      logger.warn('Monitor was deleted concurrently during probe; skipping state update', {
+        tenantId,
+        monitorId,
+      });
+      await cleanupOrphanedSchedule(monitorId);
+      return {
+        checkRecord,
+        previousStatus,
+        currentStatus: previousStatus,
+        consecutiveFailures: prevConsecutiveFailures,
+        alertQueued: false,
+        abortedDeleted: true,
+      };
+    }
+    throw updateErr;
+  }
 
   // 7. State-transition alert dispatch to SQS
   let alertQueued = false;

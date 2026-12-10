@@ -237,7 +237,7 @@ export function probeMonitorNowApi(monitorId: string): Promise<ProbeNowResponse>
 
 export function fetchIncidents(query?: TelemetryWindowQuery): Promise<ListIncidentsResponse> {
   return apiRequest<ListIncidentsResponse>(
-    `/incidents${buildTelemetryQueryString(query)}`,
+    `/v1/incidents${buildTelemetryQueryString(query)}`,
     { method: 'GET' }
   );
 }
@@ -257,7 +257,7 @@ export function updateIncidentStatusApi(
   status: Extract<IncidentStatus, 'ACKNOWLEDGED' | 'RESOLVED'>
 ): Promise<IncidentRecord> {
   return apiRequest<IncidentRecord>(
-    `/incidents/${encodeURIComponent(incidentId)}`,
+    `/v1/incidents/${encodeURIComponent(incidentId)}`,
     {
       method: 'PATCH',
       body: JSON.stringify({ status }),
@@ -267,7 +267,7 @@ export function updateIncidentStatusApi(
 
 export function fetchAlerts(query?: TelemetryWindowQuery): Promise<ListAlertsResponse> {
   return apiRequest<ListAlertsResponse>(
-    `/alerts${buildTelemetryQueryString(query)}`,
+    `/v1/alerts${buildTelemetryQueryString(query)}`,
     { method: 'GET' }
   );
 }

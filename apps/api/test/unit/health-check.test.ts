@@ -3,6 +3,7 @@ import { mockClient } from 'aws-sdk-client-mock';
 import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { SESClient, SendEmailCommand } from '@aws-sdk/client-ses';
+import { SchedulerClient, DeleteScheduleCommand } from '@aws-sdk/client-scheduler';
 import type { SQSEvent } from 'aws-lambda';
 
 vi.mock('node:dns/promises', () => ({
@@ -16,6 +17,7 @@ describe('health-check consecutive failure threshold & alert recipients', () => 
   const ddbMock = mockClient(DynamoDBDocumentClient);
   const sqsMock = mockClient(SQSClient);
   const sesMock = mockClient(SESClient);
+  const schedulerMock = mockClient(SchedulerClient);
 
   const tenantId = '11111111-2222-3333-4444-555555555555';
   const monitorId = 'mon-threshold';
@@ -24,17 +26,20 @@ describe('health-check consecutive failure threshold & alert recipients', () => 
     ddbMock.reset();
     sqsMock.reset();
     sesMock.reset();
+    schedulerMock.reset();
     process.env.TABLE_NAME = 'VeraTestTable';
     process.env.ALERT_QUEUE_URL = 'https://sqs.ap-southeast-1.amazonaws.com/123456789012/alerts';
     process.env.ALERT_FROM_EMAIL = 'alerts@vera.dev';
     process.env.DASHBOARD_URL = 'https://vera.app';
     process.env.STAGE = 'dev';
+    delete process.env.SCHEDULE_GROUP_NAME;
     delete process.env.SEND_REAL_EMAILS;
 
     ddbMock.on(PutCommand).resolves({});
     ddbMock.on(UpdateCommand).resolves({});
     sqsMock.on(SendMessageCommand).resolves({ MessageId: 'sqs-1' });
     sesMock.on(SendEmailCommand).resolves({ MessageId: 'ses-1' });
+    schedulerMock.on(DeleteScheduleCommand).resolves({});
   });
 
   it('requires N consecutive failures before flipping to DOWN and enqueuing OUTAGE_DETECTED', async () => {
@@ -337,5 +342,64 @@ describe('health-check consecutive failure threshold & alert recipients', () => 
     expect(htmlBody).not.toContain('localhost:3000');
 
     delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+  });
+
+  it('aborts probe and cleans up schedule when monitor does not exist in DynamoDB', async () => {
+    process.env.SCHEDULE_GROUP_NAME = 'vera-monitors-test';
+    const mockFetch = vi.fn().mockResolvedValue({ ok: true, status: 200, statusText: 'OK' });
+    vi.stubGlobal('fetch', mockFetch);
+
+    ddbMock.on(GetCommand).resolves({ Item: undefined });
+
+    const res = await executeHealthCheck({
+      tenantId,
+      monitorId: 'deleted-mon',
+      url: 'https://deleted.acme.dev/health',
+    });
+
+    expect(res.abortedDeleted).toBe(true);
+    expect(res.alertQueued).toBe(false);
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(ddbMock.commandCalls(PutCommand).length).toBe(0);
+    expect(ddbMock.commandCalls(UpdateCommand).length).toBe(0);
+    expect(schedulerMock.commandCalls(DeleteScheduleCommand).length).toBe(1);
+  });
+
+  it('prevents ghost monitor resurrection when UpdateCommand hits ConditionalCheckFailedException', async () => {
+    process.env.SCHEDULE_GROUP_NAME = 'vera-monitors-test';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: false, status: 503, statusText: 'Unavailable' })
+    );
+
+    ddbMock.on(GetCommand).resolves({
+      Item: {
+        PK: `TENANT#${tenantId}`,
+        SK: `MONITOR#${monitorId}`,
+        name: 'Raced Monitor',
+        url: 'https://raced.acme.dev/health',
+        currentStatus: 'UP',
+        failureThreshold: 1,
+        consecutiveFailures: 0,
+        alertEnabled: true,
+      },
+    });
+    const condErr = new Error('The conditional request failed');
+    condErr.name = 'ConditionalCheckFailedException';
+    ddbMock.on(UpdateCommand).rejects(condErr);
+
+    const res = await executeHealthCheck({
+      tenantId,
+      monitorId,
+      url: 'https://raced.acme.dev/health',
+    });
+
+    expect(res.abortedDeleted).toBe(true);
+    expect(res.alertQueued).toBe(false);
+    expect(sqsMock.commandCalls(SendMessageCommand).length).toBe(0);
+    expect(schedulerMock.commandCalls(DeleteScheduleCommand).length).toBe(1);
+
+    const updateInput = ddbMock.commandCalls(UpdateCommand)[0].args[0].input;
+    expect(updateInput.ConditionExpression).toBe('attribute_exists(PK)');
   });
 });
